@@ -1,7 +1,7 @@
 <!-- components/Login/LoginOptions.vue -->
 <script setup lang="ts">
 import { PhPassword, PhShieldCheck } from "@phosphor-icons/vue";
-import LoginOptionCard from "./LoginOptionCard.vue";
+import LoginOptionCard from "@/components/Login/LoginOptionCard.vue";
 
 const emit = defineEmits<{ select: [mode: "sso" | "password"] }>();
 
@@ -13,7 +13,7 @@ const emit = defineEmits<{ select: [mode: "sso" | "password"] }>();
 // instead — set it to "true" in .env to mirror your backend's OIDC
 // state during local development. Prod ignores this env var; only
 // the shell injection is trusted there.
-import { resolveOidcEnabled } from "./resolve-oidc-enabled";
+import { resolveOidcEnabled } from "@/components/Login/resolve-oidc-enabled";
 
 const config = (
   window as unknown as {

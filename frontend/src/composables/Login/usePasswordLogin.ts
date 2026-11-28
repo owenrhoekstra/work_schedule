@@ -1,7 +1,7 @@
 // composables/Login/usePasswordLogin.ts
 import { ref } from "vue";
+import { messageFor } from "@/composables/Login/useFormErrors";
 import { ApiError, useApi } from "@/composables/useApi";
-import { messageFor } from "./useFormErrors";
 
 interface LoginResponse {
   ok: boolean;

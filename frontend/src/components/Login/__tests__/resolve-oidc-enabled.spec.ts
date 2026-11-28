@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveOidcEnabled } from "../resolve-oidc-enabled";
+import { resolveOidcEnabled } from "@/components/Login/resolve-oidc-enabled";
 
 describe("resolveOidcEnabled", () => {
   describe("dev path (isDev=true)", () => {

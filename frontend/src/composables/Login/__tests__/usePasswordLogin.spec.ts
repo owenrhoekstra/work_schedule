@@ -27,8 +27,8 @@ vi.mock("@/composables/useApi", () => ({
   configureApi: vi.fn(),
 }));
 
+import { usePasswordLogin } from "@/composables/Login/usePasswordLogin";
 import { ApiError } from "@/composables/useApi";
-import { usePasswordLogin } from "../usePasswordLogin";
 
 function mountHost() {
   // Definite-assignment assertion (`!`) tells TS the variable will be

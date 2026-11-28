@@ -43,8 +43,20 @@ export interface CurrentUser {
 
 export function isCompanyAdmin(me: CurrentUser): boolean {
   return (
-    me.is_platform_admin || me.is_company_admin.some((c) => c.status && c.company_id === me.current_company_id)
+    me.is_platform_admin ||
+    me.is_company_admin.some((c) => c.status && c.company_id === me.current_company_id)
   );
+}
+
+export function isAnyAdmin(me: CurrentUser): boolean {
+  return (
+    isCompanyAdmin(me) ||
+    me.is_team_admin.some((t) => t.status && t.company_id === me.current_company_id)
+  );
+}
+
+export function canManageTeam(me: CurrentUser, teamId: string): boolean {
+  return isCompanyAdmin(me) || me.is_team_admin.some((t) => t.status && t.team_id === teamId);
 }
 
 // /me carries permissions + company context. 30s staleness means a

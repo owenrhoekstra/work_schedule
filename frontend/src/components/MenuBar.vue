@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { PhCalendarDots, PhGear, PhLockKey, PhSignOut, PhUser } from "@phosphor-icons/vue";
+import { PhCalendarDots, PhGear, PhLockKey, PhSignOut } from "@phosphor-icons/vue";
 import { useQuery } from "@tanstack/vue-query";
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { landing } from "@/components/Settings/sections";
 import { meQueryOptions } from "@/queries/me";
 
 const { data: me, isPending } = useQuery(meQueryOptions());
@@ -13,9 +12,6 @@ const { data: me, isPending } = useQuery(meQueryOptions());
 const fullName = computed(() =>
   me.value ? `${me.value.first_name} ${me.value.last_name}`.trim() : "",
 );
-
-// Show Settings only when there's at least one section to land on.
-const canOpenSettings = computed(() => !!me.value && landing(me.value) !== null);
 
 const isPlatformAdmin = computed(() => me.value?.is_platform_admin ?? false);
 
@@ -71,19 +67,9 @@ const csrfToken = (() => {
         </div>
 
         <nav aria-label="Account" class="flex items-center gap-4">
+          <!-- Everyone gets Settings: the guard lands each person on the
+               first section they can use (Profile for plain members). -->
           <Button as-child variant="outline" :class="[highlightHover, touchTarget]">
-            <a href="/accounts/profile/">
-              <PhUser :class="iconSize" aria-hidden="true" />
-              <span class="sr-only sm:not-sr-only">Profile</span>
-            </a>
-          </Button>
-
-          <Button
-            v-if="canOpenSettings"
-            as-child
-            variant="outline"
-            :class="[highlightHover, touchTarget]"
-          >
             <RouterLink :to="{ name: 'settings' }">
               <PhGear :class="iconSize" aria-hidden="true" />
               <span class="sr-only sm:not-sr-only">Settings</span>

@@ -2,8 +2,8 @@
 import { useQuery } from "@tanstack/vue-query";
 import { computed } from "vue";
 import { useRoute } from "vue-router";
-import SettingsDesktop from "@/components/settings/SettingsDesktop.vue";
-import { sections } from "@/components/settings/sections";
+import SettingsDesktop from "@/components/Settings/SettingsDesktop.vue";
+import { sections } from "@/components/Settings/sections";
 import { meQueryOptions } from "@/queries/me";
 
 const route = useRoute();

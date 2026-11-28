@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { PhPrinter } from "@phosphor-icons/vue";
+import ScopeContextPicker from "@/components/Schedule/ScopeContextPicker.vue";
+import ScopeSelector from "@/components/Schedule/ScopeSelector.vue";
+import WeekHeader from "@/components/Schedule/WeekHeader.vue";
 import { Button } from "@/components/ui/button";
 import type { ViewerCan, WeekRef } from "@/types/Schedule/week.ts";
-import ScopeContextPicker from "./ScopeContextPicker.vue";
-import ScopeSelector from "./ScopeSelector.vue";
-import WeekHeader from "./WeekHeader.vue";
 
 // Three-tier toolbar:
 //   Row 0 (optional): Back to current week — only when off-current

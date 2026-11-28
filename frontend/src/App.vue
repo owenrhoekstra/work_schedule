@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
+import MenuBar from "@/components/MenuBar.vue";
+import PageSkeleton from "@/components/PageSkeleton.vue";
 import { Toaster } from "@/components/ui/sonner";
-import MenuBar from "./components/MenuBar.vue";
-import PageSkeleton from "./components/PageSkeleton.vue";
 import "vue-sonner/style.css";
 
 const route = useRoute();

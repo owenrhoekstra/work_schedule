@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RouterLink } from "vue-router";
-import type { SettingsSection } from "./sections";
+import type { SettingsSection } from "@/components/Settings/sections";
 
 defineProps<{
   sections: SettingsSection[];

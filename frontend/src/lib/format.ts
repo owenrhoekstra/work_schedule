@@ -19,9 +19,9 @@ export function format12(time24: string): string {
   // parts because the schema guarantees "HH:MM".
 
   if (time24 === "") {
-    return ``
+    return ``;
   }
-  
+
   const [hStr = "00", mStr = "00"] = time24.split(":");
   const h = parseInt(hStr, 10);
   const suffix = h < 12 ? "AM" : "PM";
@@ -53,16 +53,14 @@ export function formatDuration(minutes: number): string {
  * shift the day for negative-offset timezones). The displayed day
  * always matches the ISO date.
  */
-export function formatDateMedium(iso: string): string {
-  // Tuple cast: the schema guarantees "YYYY-MM-DD", so the map always
-  // produces exactly three numbers. Casting sidesteps the
-  // number-or-undefined union without runtime fallbacks that would
-  // silently accept a malformed date.
-  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
-  const date = new Date(y, m - 1, d);
-  return date.toLocaleDateString("en-US", {
+/** "2026-01-05" -> "Jan 5, 2026". Parsed by hand so timezones can't shift the day. */
+export function formatDateMedium(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(y, m - 1, d).toLocaleDateString("en-CA", {
+    year: "numeric",
     month: "short",
     day: "numeric",
-    year: "numeric",
   });
 }

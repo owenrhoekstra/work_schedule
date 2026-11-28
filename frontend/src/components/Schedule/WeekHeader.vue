@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { PhArrowLeft, PhArrowRight, PhCalendarBlank } from "@phosphor-icons/vue";
+import WeekSelector from "@/components/Schedule/WeekSelector.vue";
 import type { WeekRef } from "@/types/Schedule/week.ts";
-import WeekSelector from "./WeekSelector.vue";
 
 // Week nav only. Back-to-current lives in ScheduleToolbar above this,
 // on its own line.

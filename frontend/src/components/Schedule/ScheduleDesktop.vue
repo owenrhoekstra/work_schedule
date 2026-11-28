@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import DayStatusMenu from "@/components/Schedule/DayStatusMenu.vue";
+import EmployeeDrawer from "@/components/Schedule/EmployeeDrawer.vue";
+import OverridePopover from "@/components/Schedule/OverridePopover.vue";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { format12, formatDateMedium, formatDuration } from "@/lib/format";
-import type { Cell, CellKind, DayHeader, WeekEmployee, WeekResponse } from "@/types/Schedule/week.ts";
-import { Button } from "../ui/button";
-import DayStatusMenu from "./DayStatusMenu.vue";
-import EmployeeDrawer from "./EmployeeDrawer.vue";
-import OverridePopover from "./OverridePopover.vue";
+import type {
+  Cell,
+  CellKind,
+  DayHeader,
+  WeekEmployee,
+  WeekResponse,
+} from "@/types/Schedule/week.ts";
 
 const props = defineProps<{ data: WeekResponse }>();
 
