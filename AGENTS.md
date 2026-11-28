@@ -1,10 +1,3 @@
-***
-
-## `AGENTS.md` — full rewrite
-
-Only one line changes from my previous full rewrite: the `DEPLOYMENT.md` entry in the Docs list loses its "May not exist yet" parenthetical and gains "branch flow" in the description. Everything else is identical.
-
-```markdown
 # AGENTS.md
 
 Guidance for AI coding agents (Claude Code, Cursor, Codex, etc.) working
@@ -18,14 +11,40 @@ employees, define recurring shift patterns (including multi-week
 rotations), and set per-day overrides. Employees view their schedule
 and sign up with a manager-provided email address.
 
-Multi-tenancy landed in Branch 2. Company and Team models exist, every
+Multi-tenancy landed in Branch 2: Company and Team models exist, every
 scheduling root has a company FK, tenant context flows from session to
 request via TenantMiddleware, and authz is enforced via an explicit
-decorator ladder (platform → company → team). Teams are schema-complete
-but UI-deferred. The eventual SaaS name is "docket"; the current
-instance becomes the multi-tenant SaaS and renames to `docket.*`
-eventually. See `docs/MULTI-TENANCY.md` for the branch record,
-including deferred work.
+decorator ladder (platform → company → team). Branch A then made Team
+the primary scheduling scope (the `Role` model is gone, replaced by
+`TeamRole` + `EmployeeTeam`). Team and membership **UI** does not exist
+yet; Branch C (settings refactor) builds it. The eventual SaaS name is
+"docket"; the current instance becomes the multi-tenant SaaS and renames
+to `docket.*` eventually. See `docs/MULTI-TENANCY.md` for the branch
+record, including deferred work.
+
+## Surface status (Vue vs Django)
+
+The app is mid-migration from server-rendered Django to a Vue SPA. Know
+which side a page lives on before editing it.
+
+| Surface                                                        | Today                                                                                   |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Login (`/accounts/login/`)                                     | Vue                                                                                     |
+| Schedule (`/schedule/`)                                        | Vue, served by `schedule_spa` at exactly `/schedule/`; week lives in `?week=YYYY-MM-DD` |
+| Employee reading page (`/schedule/employees/<uuid>/defaults/`) | Django template, stays for now                                                          |
+| Employee details (`.../details/`), pattern forms               | Django template (HTMX/Alpine)                                                           |
+| Old home (`/schedule/home/`)                                   | Django template, deprecated and being removed; do not extend                            |
+| Settings (`/schedule/settings/`)                               | Django template, being replaced in Branch C                                             |
+| Signup, OTP, picker, waiting, profile, pw change               | Django templates                                                                        |
+
+Branch C moves the Vue router base to `/` and mounts `/schedule/` and
+`/settings/*` as sibling route trees. Django serves the shell at exactly
+`/schedule/` (`schedule_spa`) and, from C1, at `/settings/` and
+`/settings/<anything>` (renamed `app_spa`). Until it lands, treat the
+router base as `/schedule/`.
+
+The HTMX/Alpine sections below apply only to the remaining Django pages.
+Do not add new HTMX/Alpine surface. New UI is Vue.
 
 ## Stack
 
@@ -77,7 +96,8 @@ you add or rename a static file, or rebuild the frontend, run
     work_schedule/       # project settings, urls, wsgi, context processors,
                          #   TenantMiddleware, HTMX login-redirect middleware,
                          #   /api/v1/ mount
-      api/               # NinjaAPI instance, per-project schemas, shared auth
+      api/               # NinjaAPI instance, per-project schemas, shared auth,
+                         #   permissions.py (HasPerm, CompanyAdmin, TeamAdmin, ...)
     accounts/            # auth, signup, OTP, profile, admin gate, OIDC
                          #   backend, company picker, pending queue,
                          #   /api/v1/accounts/ + /api/v1/companies/ endpoints
@@ -92,10 +112,11 @@ you add or rename a static file, or rebuild the frontend, run
     staticfiles/         # collectstatic output, do not edit
     frontend/            # Vue SPA source
       src/
-        components/      # Vue components (shadcn-vue, login, layout)
+        components/      # Vue components (shadcn-vue, login, layout, schedule)
         composables/     # composition API helpers (useApi, login flows)
-        views/           # route-level views (Login.vue)
-        router/          # Vue Router config
+        views/           # route-level views
+        router/          # index.ts (login), app.ts (schedule app; Branch C
+                         #   restructures to base "/" with /schedule + /settings)
         stores/          # Pinia stores
         test/            # setup.ts, test-router.ts
         __tests__/       # component tests colocated per folder
@@ -133,6 +154,9 @@ See `docs/README.md` for the full model. Short version:
   foundation, deferred work (teams UI, home dual-serve, self-serve
   onboarding, RLS, Go rewrite). Read this before touching
   tenant-aware code.
+- `docs/design/BRANCH_C_SETTINGS.md` — settings refactor plan (route
+  tree, authz matrix, API surface, commit sequence C1–C10). Read this
+  before touching settings, teams, memberships, or the Vue router.
 
 Don't put design rationale into `FIXED.md` — it goes in `SESSIONS.md`.
 Don't put active bugs into `ISSUES.md` — they go in `BUGREPORT.md`.
@@ -141,17 +165,22 @@ Don't put active bugs into `ISSUES.md` — they go in `BUGREPORT.md`.
 
 - `Company` — the tenant. Every scheduling root hangs off this.
 - `Team` — scheduling sub-scope inside a company (Kitchen, Front
-  House). Schema-complete; UI deferred.
+  House). Has `allow_member_view_all`. UI arrives in Branch C.
+- `TeamRole` — team-scoped role label (Head Chef, Line Cook). Replaces
+  the retired company-scoped `Role` model.
 - `CompanyMembership` — user → company access. `role ∈ {admin,
 member}`, `status ∈ {pending, active}`. The access gate — not
   `User.is_active`.
 - `TeamMembership` — user → team (authz-scoped, history-carrying).
 - `EmployeeTeam` — employee → team (scheduling-scoped,
-  history-carrying, `is_default`).
-- `Employee` — title, name, role FK, email, optional User link,
-  `company` FK, `start_date`, `last_day`, `is_active`. **Split from
-  CompanyMembership**: Employee holds scheduling data; membership
-  holds access. One user can be an Employee at multiple companies.
+  history-carrying, `is_default`). Carries the employee's `TeamRole`
+  for that team.
+- `Employee` — title, name, email, optional User link, `company` FK,
+  `start_date`, `last_day`, `is_active`. **No role FK** — team and role
+  come from `EmployeeTeam`; the "default team's role" is what list
+  views display. **Split from CompanyMembership**: Employee holds
+  scheduling data; membership holds access. One user can be an
+  Employee at multiple companies.
 - `EmploymentPeriod` — one continuous employment stretch.
   `end_date` is **exclusive** (first day NOT employed). Redundant
   `company` FK synced via `save()`.
@@ -165,9 +194,11 @@ member}`, `status ∈ {pending, active}`. The access gate — not
 - `ShiftOverride` — per-employee per-date override. Derives company
   via employee.
 - `DayOverride` — whole-date status (Closed, Holiday). Company-wide
-  when `team` is null, team-scoped otherwise.
-- `Role` / `Title` — company-scoped. Nullable `team` FK reserved for
-  team-scoped forking.
+  when `team` is null, team-scoped otherwise. **Only company-wide
+  overrides are rendered or editable in UI today**; team-scoped UI is
+  deferred.
+- `Title` — company-scoped (Dr., Ms., Mr.). Stays company-wide;
+  per-team forking is deferred.
 - `OIDCIdentity` — `(issuer, subject)` → User. One user can have
   multiple identities (Zitadel, Keycloak later).
 
@@ -175,10 +206,13 @@ member}`, `status ∈ {pending, active}`. The access gate — not
 have no schedule until a manager sets one up. See "Pattern form domain"
 below.
 
-**Employee creation does not auto-create a CompanyMembership.**
-Password signup creates a pending membership; OIDC first-login creates
-a pending membership; manager addition of an existing User goes through
-the approval flow. Access and scheduling are separate decisions.
+**Employee creation does not auto-create a CompanyMembership or an
+EmployeeTeam.** Password signup creates a pending membership; OIDC
+first-login creates a pending membership; manager addition of an
+existing User goes through the approval flow. Access, scheduling, and
+team assignment are separate decisions.
+
+### Django template layout
 
     templates/                          # project-level
       base.html                         # global shell, htmx+alpine wiring
@@ -187,36 +221,18 @@ the approval flow. Access and scheduling are separate decisions.
       emails/                           # transactional emails (HTML + txt)
 
     accounts/templates/registration/
-      login_spa.html                    # Vue shell (django-vite assets)
+      login_spa.html                    # Vue shell (/accounts/login/ — the only login path)
       signup.html, signup_verify_otp.html, signup_pending.html
       company_picker.html, waiting.html # Django pages (Vue deferred)
       password_change_form.html, password_change_done.html
       verify_otp.html, profile.html
 
-    frontend/src/                       # Vue SPA (only login today)
-      components/Login/                 # LoginLayout, LoginOptions,
-                                        #   PasswordLoginScreen,
-                                        #   SsoRedirectScreen, PasswordField,
-                                        #   FormErrorAlert, SubmitButton,
-                                        #   BackToOptionsButton, LoginOptionCard
-      views/Login.vue
-      composables/useApi.ts
-      composables/Login/                # useLoginMode, usePasswordLogin,
-                                        #   useSsoLogin, useFormErrors
-      router/index.ts                   # base switches on DEV vs prod
-      stores/user.ts                    # Pinia (USE_STUB=false)
-      test/setup.ts, test/test-router.ts
-      __tests__/App.spec.ts                    # transactional emails (HTML + txt)
-
-    accounts/templates/registration/
-      login_spa.html                    # Vue shell (/accounts/login/ — the only login path)
-
-    schedule/templates/schedule/        # schedule app pages and pieces
-      home.html
-      employee_defaults.html            # reading page (read-only)
+    schedule/templates/schedule/        # remaining Django pages and pieces
+      home.html                         # DEPRECATED, being removed; don't extend
+      employee_defaults.html            # reading page (stays; per-employee edit entry)
       employee_details.html             # identity + deactivation edit page
       pattern_form.html                 # change / add / edit pattern
-      settings.html
+      settings.html                     # retired in Branch C (C10)
       print_schedule.html               # standalone, no base.html
       partials/                         # composed into pages
         _page_header.html               # home week nav + actions
@@ -240,6 +256,22 @@ the approval flow. Access and scheduling are separate decisions.
         _week_picker.html
       icons/
         _printer.html
+
+    frontend/src/                       # Vue SPA
+      components/Login/                 # LoginLayout, LoginOptions,
+                                        #   PasswordLoginScreen,
+                                        #   SsoRedirectScreen, PasswordField,
+                                        #   FormErrorAlert, SubmitButton,
+                                        #   BackToOptionsButton, LoginOptionCard
+      views/Login.vue
+      composables/useApi.ts
+      composables/Login/                # useLoginMode, usePasswordLogin,
+                                        #   useSsoLogin, useFormErrors
+      router/index.ts                   # login; base switches on DEV vs prod
+      router/app.ts                     # schedule app router (base /schedule/)
+      stores/user.ts                    # Pinia (USE_STUB=false)
+      test/setup.ts, test/test-router.ts
+      __tests__/App.spec.ts
 
 Pages orchestrate includes. Partials are composed into pages. Modals
 are self-contained and either included from a page or conditionally
@@ -402,7 +434,8 @@ cycle_weeks > pattern.cycle_weeks`). Change/add has no such exception.
 
 ## HTMX and Alpine conventions
 
-These are the sharp edges. Read carefully.
+Applies to the remaining Django pages only. These are the sharp edges.
+Read carefully.
 
 ### HTMX
 
@@ -527,7 +560,7 @@ Used by `_add_employee.html`, `_day.html`, `_print.html`,
   region and its submit button calls an Alpine method on the parent
   component.
 
-#### Pattern B — native-button (newer, preferred for new work)
+#### Pattern B — native-button (newer, preferred for new Django work)
 
 Used by `_retroactive_confirm.html`, `_confirm_discard.html`,
 `_confirm_save_details.html`, `_cancel_deactivation_confirm.html`,
@@ -582,10 +615,9 @@ Used by `_retroactive_confirm.html`, `_confirm_discard.html`,
   two modals by calling the next one's `window.__openXxx`).
 - Guard with a `window.__myModalWired` flag so the script block is a
   no-op if HTMX ever re-inserts the modal (idempotent).
-- **When to use:** new modals, especially any triggered from inside
-  `_pattern_form_body.html` or other HTMX-swappable regions. Also
-  preferred when a submit button must call out to `window` regardless
-  of Alpine state.
+- **When to use:** new Django modals, especially any triggered from
+  inside `_pattern_form_body.html` or other HTMX-swappable regions.
+  New modals on Vue pages use shadcn-vue `Dialog`, not either pattern.
 - **Note:** some Pattern B modals (e.g. `_week_picker.html`) use Alpine
   for their internal state (calendar view, selected week) but keep the
   dialog's open/close on `window.__openXxx`/`window.__closeXxx` and
@@ -627,13 +659,34 @@ Client-side validation never blocks submission from the user's point of
 view; it disables the Save button as a hint. The server is always the
 final authority.
 
+## Vue and router conventions
+
+- **Django owns most URLs under `/schedule/`.** The employee reading,
+  details, and pattern pages are Django templates. The shell is served
+  only at the exact path `/schedule/`; never add a catch-all under
+  `/schedule/`. `/settings/` has no Django pages of its own, so a
+  scoped catch-all there is fine.
+- **Schedule week state lives in the query string** (`?week=`). Router
+  redirects and menu links must preserve it or set it deliberately.
+- **Links from Vue to a Django page are plain `<a href>`** (full page
+  navigation), never `<router-link>`. The router has no route for them
+  and would 404 client-side.
+- **Links from Django to Vue pages are full navigations too.** Don't
+  assume shared state across the boundary; Pinia state resets.
+- Server state (lists, detail) goes through the API; invalidate query
+  keys after mutations (e.g. `["employees"]`, `["team", id]`,
+  `["week"]`).
+- Settings route guards read the user's highest scope (platform →
+  company → team → member) from the user store. Guards are UX only; the
+  API enforces authz.
+
 ## API conventions (Django Ninja)
 
 The app is migrating from server-rendered HTML to a Vue SPA backed
 by a Django Ninja API, eventually replaced by a Go backend. Every
-feature ships **both** an HTML surface (today) and an `/api/v1/`
-endpoint (the future). HTML-only is not permitted going forward;
-API-only is fine for features with no HTML surface.
+feature ships **both** an HTML surface (while one exists) and an
+`/api/v1/` endpoint. For new Vue-only surfaces (Branch C settings),
+API-only is correct; don't build a parallel Django template.
 
 - **Namespace:** `/api/v1/`. Version locked at v1 until API-only
   ships. Bump only when a breaking change is unavoidable and the
@@ -647,6 +700,14 @@ API-only is fine for features with no HTML surface.
   decorators (`company_admin_required` → `CompanyAdmin`). Every
   endpoint that gates on a decorator on the HTML side uses the
   matching permission class on the API side.
+- **Tenant scoping is mandatory.** Tenant comes from `request.company`
+  (session), never from the client. If a path contains a company ID
+  (`/companies/<id>/...`), the handler must verify it equals
+  `request.company.id` (platform admins excepted) or return 404.
+  Child resources (`/teams/<id>/`, `/employees/<eid>/`, titles,
+  memberships) must be fetched through a company-scoped selector, never
+  `Model.objects.get(pk=...)`. Cross-tenant access is a security bug;
+  add a test for it on every new endpoint.
 - **Response schemas:** Pydantic v2 `Schema` per app in
   `schemas.py`. Every endpoint declares `response=Schema` —
   untyped responses are not permitted.
@@ -775,27 +836,30 @@ check too — the superuser gate is the whole point.
 - Every test class that hits a template needs
   `@override_settings(CACHES=_LOCMEM_CACHES)` because the cache is Redis
   in prod.
+- Every new API endpoint needs a cross-tenant test (user in Company A
+  cannot read or write Company B's resource) and a test per rung of the
+  authz matrix it touches.
 - Test files by concern:
 
   **schedule/tests/**
   - `test_home.py` — schedule view
   - `test_employee.py` — employee reading page
-  - `test_middleware.py` — TenantMiddleware, HTMX redirect,
-    per-company deactivation
-  - `test_views_edges.py` — auth/permission edge cases, access matrix
-  - `test_picker.py` — company picker + companies API
-  - `test_management.py` — clear_lockouts command
-  - `test_login_api.py` — /api/v1/accounts/login/ + /api/v1/csrf/
   - `test_details.py` — employee details page (`/details/`)
   - `test_overrides.py` — shift and day overrides
   - `test_print.py` — print view + QR code
   - `test_notifications.py` — transactional emails
   - `test_models.py`, `test_helpers.py`, `test_cycle.py`
-  - `test_middleware.py` — deactivation + HTMX login-redirect
+  - `test_middleware.py` — TenantMiddleware, deactivation (per-company),
+    HTMX login-redirect
   - `test_signals.py` — EmploymentPeriod creation, User↔Employee sync
   - `test_views_edges.py` — auth/permission edge cases across views,
-    plus `Sec006AccessMatrixTests` and `WriteWithoutReadPermissionTests`
+    access matrix, plus `Sec006AccessMatrixTests` and
+    `WriteWithoutReadPermissionTests`
   - `test_settings.py` — settings page + lifecycle permissions
+    (retired with the Django settings page in Branch C)
+  - `test_picker.py` — company picker + companies API
+  - `test_management.py` — clear_lockouts command
+  - `test_login_api.py` — /api/v1/accounts/login/ + /api/v1/csrf/
   - `test_pattern_forms.py` — change/add form and preview
   - `test_pattern_edit.py` — pattern edit page
   - `test_pattern_alignment.py` — cycle/calendar alignment
@@ -808,19 +872,17 @@ check too — the superuser gate is the whole point.
   - `test_forms.py` — signup, profile, password change forms
   - `test_oidc.py` — DocketOIDCBackend unit tests
   - `test_oidc_flow.py` — OIDC callback flow integration
-  - `test_emails.py` — send_email wrapper + EMAIL_HTML_ENABLED behavior
+  - `test_emails.py` — send_email wrapper, HTML→text conversion,
+    EMAIL_HTML_ENABLED behavior
   - `test_login_api.py` — login view, CSRF view, companies API
-  - `test_approval.py` — membership-based pending queue
-  - `test_context_processors.py` — pending_accounts + auth_flags
+  - `test_login.py` — login view
+  - `test_approval.py` — membership-based pending queue + approval flow
+  - `test_context_processors.py` — pending_accounts, auth_flags
   - `test_signup.py` — signup flow, rate limit, stale session
   - `test_password_change.py` — accounts + admin OTP-gated password
     change
   - `test_otp.py` — OTP service (generate, verify, cooldown)
-  - `test_login.py` — login view
   - `test_profile.py` — profile view
-  - `test_approval.py` — pending accounts + approval flow
-  - `test_context_processors.py` — pending count, auth_flags
-  - `test_emails.py` — send_email wrapper, HTML→text conversion
   - `test_management.py` — management commands
   - `test_views_edges.py` — auth edges for signup/verify/profile
   - `test_axes_admin.py` — Axes admin permission overrides
@@ -905,15 +967,16 @@ function`; Alpine swallows the error and the action silently no-ops.
 ## What NOT to do
 
 - Don't add a CDN link for HTMX or Alpine. Vendor under `static/js/`.
+- Don't add new HTMX/Alpine surface. New UI is Vue.
 - Don't add `x-model` to a form field whose value comes from a Django
   template variable.
 - Don't use `@htmx:` as an Alpine directive.
 - Don't put animated modal logic in a parent component method. Use the
   local `x-data="{ closing: false }"` (Pattern A) or the DOM-managed
   Pattern B with `window.__closeXxx`.
-- Don't add a new modal using Pattern A if it will be triggered from
-  inside `_pattern_form_body.html` or another HTMX-swappable region.
-  Use Pattern B.
+- Don't add a new Django modal using Pattern A if it will be triggered
+  from inside `_pattern_form_body.html` or another HTMX-swappable
+  region. Use Pattern B.
 - Don't add new tests without the `@override_settings(CACHES=...)`
   decorator when the test loads any template.
 - Don't add `make_employee()` calls without thinking about whether the
@@ -925,9 +988,15 @@ function`; Alpine swallows the error and the action silently no-ops.
   `/admin/auth/user/<id>/password/`) are covered by the same session
   check. If you add a new admin action that resets credentials or
   similar, follow the same wrapper pattern.
-- Don't build multi-tenancy or licensing until those branches are
-  explicitly started. Don't design in ways that block them, either —
-  see the "keep in mind" note below.
+- Don't build licensing or self-serve onboarding until those branches
+  are explicitly started. Don't design in ways that block them, either.
+- Don't reference the retired `Role` model or `Employee.role`. Roles
+  are `TeamRole`, assigned via `EmployeeTeam`.
+- Don't trust a company or team ID from the client without checking it
+  against `request.company`. See "API conventions".
+- Don't add a catch-all SPA route under `/schedule/`, and don't use
+  `<router-link>` for Django-served pages. See "Vue and router
+  conventions".
 - Don't reformat large unrelated chunks of a file in a bug-fix commit.
   Keep diffs surgical.
 - Don't use `{% static %}` for Vue assets. Use `{% vite_asset %}`.
@@ -939,13 +1008,11 @@ function`; Alpine swallows the error and the action silently no-ops.
   `is_platform_admin` / `is_company_admin` / `is_team_admin`
   from `auth_flags` context processor.
 
-## Multi-tenancy and beyond: what to keep in mind
+## Direction and habits to preserve
 
-Multi-tenancy has landed. The shape is set: Company + Team models, FK
-on scheduling roots, session-based tenant resolution, decorator ladder
-for authz. See `docs/MULTI-TENANCY.md` for the full model.
-
-The eventual SaaS direction is unchanged:
+Multi-tenancy has landed (Company + Team models, FK on scheduling
+roots, session-based tenant resolution, decorator ladder for authz).
+See `docs/MULTI-TENANCY.md`. What's still ahead:
 
 - **Self-serve onboarding** (company creation, employee TOTP signup)
   is its own branch. Schema is shaped for it (`Company.site_url`,
@@ -957,36 +1024,19 @@ The eventual SaaS direction is unchanged:
   re-add when the app retires passwords.
 - **Go backend** replaces Django views once the SPA is fully Vue.
   The `/api/v1/` contract is stable; helper signatures can churn.
+
+Habits that keep those options open:
+
+- **New domain models get a `company` FK** (and a `team` FK if they're
+  team-scoped) from the start. Ask "does this belong to a company or a
+  team?" before designing the schema.
+- **New queryset helpers take `company` as their first parameter.**
 - **`app_name` resolution is centralized** in
   `work_schedule/context_processors.py`. When per-request tenant
-  branding lands, this is the one chokepoint to change.
+  branding lands, this is the one chokepoint to change — resolve from
+  `request.company`.
 - **Emails won't have a request.** When `send_email` needs a company,
   it takes one as a parameter rather than reading from a context.
-  This is deferred to the teams branch.
-
-When designing new domain models, ask "does this belong to a company
-or a team in the future?" and shape the fields so adding the FK is a
-one-column migration, not a restructure.
-
-Even though we're not building it, a few habits preserve the ability to
-add it later:
-
-- **Design new domain models with a company FK in mind.** Do not add
-  the FK until a `Company` model exists — nothing to point at. But when
-  you design a model's schema, ask "does this belong to a company or
-  a team in the future?" and shape the fields so adding the FK later
-  is a one-column migration, not a restructure.
-- **When the Company model does land**, every existing domain model
-  gets the FK in the same migration batch. Retrofitting a foreign key
-  to populated tables is the expensive part; doing it while they're
-  small is cheap.
-- **New queryset helpers take a `company` parameter in their signature.**
-  Even if the caller passes a single default company today.
-- **`app_name` resolution is centralized** in
-  `work_schedule/context_processors.py`. When multi-tenancy lands, this
-  is the one chokepoint to change — resolve from `request.company`.
-- **Emails won't have a request.** When `send_email` needs a company,
-  it'll take one as a parameter rather than reading from a context.
 - **The week picker renders 7-day bands (Mon–Sun) even though the
   schedule only uses Mon–Sat.** This is deliberate: a future
   `tenant.work_days` array can drive the width without a rewrite.
@@ -997,9 +1047,12 @@ add it later:
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Add a helper to the schedule logic          | `schedule/views.py`, appropriate section                                                                                             |
 | Add a field to Employee                     | `schedule/models.py`, `schedule/forms.py`, `schedule/views.py::_handle_identity_post`                                                |
-| Add a new page under schedule               | `schedule/templates/schedule/`, add route in `schedule/urls.py`                                                                      |
-| Add a new modal                             | `schedule/templates/schedule/modals/`, follow Pattern B (see Modal patterns)                                                         |
-| Add a new confirmation modal                | `schedule/templates/schedule/modals/_confirm_*.html`, follow the confirmation matrix above                                           |
+| Add a new Vue page                          | `frontend/src/views/`, register in the router (`router/app.ts`), see "Vue and router conventions"                                    |
+| Add an API endpoint                         | `work_schedule/api/`, schemas in the app's `schemas.py`, register in `register_routers`; see "API conventions"                       |
+| Work on settings / teams / memberships      | `docs/design/BRANCH_C_SETTINGS.md`                                                                                                   |
+| Add a new page under schedule (Django)      | `schedule/templates/schedule/`, add route in `schedule/urls.py`                                                                      |
+| Add a new Django modal                      | `schedule/templates/schedule/modals/`, follow Pattern B (see Modal patterns)                                                         |
+| Add a new confirmation modal (Django)       | `schedule/templates/schedule/modals/_confirm_*.html`, follow the confirmation matrix above                                           |
 | Add a new reusable partial                  | `schedule/templates/schedule/partials/`, use `{% include %}`                                                                         |
 | Add a new test                              | `schedule/tests/test_*.py` or `accounts/tests/test_*.py`, use factories                                                              |
 | Change the pattern form (change/add/edit)   | `_pattern_form_body.html`, `pattern_form.html`, `_week_picker.html` — see "Pattern form domain"                                      |
@@ -1012,4 +1065,3 @@ add it later:
 | Understand past design decisions            | `docs/design/SESSIONS.md`                                                                                                            |
 | Understand deferred CSP work                | `docs/design/CSP_PLAN.md`                                                                                                            |
 | Find stale template paths                   | `grep -rn '"schedule/_' schedule/views.py`                                                                                           |
-```

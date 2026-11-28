@@ -2191,7 +2191,7 @@ def settings_deactivate_employee(request, pk):
             )
             return redirect(fallback)
     else:
-        last_day = date.today()
+        last_day = timezone.localdate()
 
     today = timezone.localdate()
     is_immediate = last_day < today
@@ -2317,7 +2317,7 @@ def settings_reactivate_employee(request, pk):
             messages.error(request, "Please pick a valid date.")
             return redirect("settings_home")
     else:
-        effective = date.today()
+        effective = timezone.localdate()
 
     with transaction.atomic():
         EmploymentPeriod.objects.create(

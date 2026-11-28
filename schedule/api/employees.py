@@ -25,11 +25,7 @@ def _get_employee(request, company, employee_id):
     """Scoped lookup. Out-of-scope and nonexistent are both 404, so a
     team admin can't probe for employees outside their teams."""
     try:
-        return (
-            employees_visible_to(company, request.user)
-            .select_related("role")
-            .get(pk=employee_id)
-        )
+        return employees_visible_to(company, request.user).get(pk=employee_id)
     except Employee.DoesNotExist:
         raise HttpError(404, "Employee not found.")
 

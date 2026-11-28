@@ -48,7 +48,7 @@ class WeekEndpointTests(TestCase):
             with_pattern=True,
             email="admin@x.com",
         )
-        self.today = date.today()
+        self.today = timezone.localdate()
 
     # ---- Auth ----------------------------------------------------------
 

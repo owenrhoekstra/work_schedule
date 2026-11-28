@@ -175,7 +175,6 @@ add-employee modal is a plain Django form with no Alpine involvement.
                 return (
                     this.addEmployeeFirstName.trim() !== "" &&
                     this.addEmployeeLastName.trim() !== "" &&
-                    this.addEmployeeRole !== "" &&
                     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.addEmployeeEmail.trim()) &&
                     this.addEmployeeStartDate !== ""
                 );

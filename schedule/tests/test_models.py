@@ -1,12 +1,16 @@
 from datetime import date
 
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
 
 from schedule.models import (
+    EmployeeTeam,
     Shift,
     ShiftOverride,
+    Team,
+    TeamRole,
     Title,
 )
 
@@ -106,3 +110,51 @@ class DayOverrideTests(TestCase):
             date=date(2026, 12, 25), status="holiday", company=make_company()
         )
         self.assertIn("Holiday", str(d))
+
+
+class EmployeeTeamIntegrityTests(TestCase):
+    def setUp(self):
+        self.company = make_company()
+        self.team_a = Team.objects.create(company=self.company, name="Kitchen")
+        self.team_b = Team.objects.create(company=self.company, name="Front")
+        self.role_a = TeamRole.objects.create(team=self.team_a, name="Head Chef")
+        self.employee = make_employee(company=self.company)
+
+    def test_role_from_wrong_team_rejected(self):
+        with self.assertRaises(ValidationError) as ctx:
+            EmployeeTeam.objects.create(
+                employee=self.employee,
+                team=self.team_b,
+                role=self.role_a,  # role belongs to team_a
+                valid_from=date.today(),
+            )
+        self.assertIn("role", ctx.exception.message_dict)
+
+    def test_role_from_correct_team_accepted(self):
+        et = EmployeeTeam.objects.create(
+            employee=self.employee,
+            team=self.team_a,
+            role=self.role_a,
+            valid_from=date.today(),
+        )
+        self.assertEqual(et.role, self.role_a)
+
+    def test_null_role_accepted(self):
+        et = EmployeeTeam.objects.create(
+            employee=self.employee,
+            team=self.team_b,
+            role=None,
+            valid_from=date.today(),
+        )
+        self.assertIsNone(et.role)
+
+    def test_cross_company_assignment_rejected(self):
+        other_company = make_company(name="Other", slug="other-co")
+        other_team = Team.objects.create(company=other_company, name="Kitchen")
+        with self.assertRaises(ValidationError) as ctx:
+            EmployeeTeam.objects.create(
+                employee=self.employee,
+                team=other_team,
+                valid_from=date.today(),
+            )
+        self.assertIn("team", ctx.exception.message_dict)

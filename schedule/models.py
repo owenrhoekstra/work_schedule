@@ -14,6 +14,7 @@ per company), or a company admin without being on any schedule at all.
 from datetime import date
 
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models.functions import UUID7
@@ -346,6 +347,38 @@ class EmployeeTeam(models.Model):
                 name="unique_default_employee_team",
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.role_id and self.role.team_id != self.team_id:
+            errors["role"] = "Role must belong to the same team as this assignment."
+        if (
+            self.team_id
+            and self.employee_id
+            and self.team.company_id != self.employee.company_id
+        ):
+            errors["team"] = "Team and employee must belong to the same company."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        # Defense-in-depth for callers that skip full_clean() (Ninja
+        # endpoints, shell scripts). Admin forms get clean() via
+        # ModelForm; this catches the rest.
+        if self.role_id and self.role.team_id != self.team_id:
+            raise ValidationError(
+                {"role": "Role must belong to the same team as this assignment."}
+            )
+        if (
+            self.team_id
+            and self.employee_id
+            and self.team.company_id != self.employee.company_id
+        ):
+            raise ValidationError(
+                {"team": "Team and employee must belong to the same company."}
+            )
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.employee} on {self.team}"
