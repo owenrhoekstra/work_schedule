@@ -502,6 +502,15 @@ def home(request):
 @login_required
 @permission_required("schedule.view_shift", raise_exception=True)
 def schedule_spa(request):
+    return _render_spa(request)
+
+
+@login_required
+def app_spa(request):
+    return _render_spa(request)
+
+
+def _render_spa(request):
     """Vue shell for the schedule.
 
     Serves the SPA mount point; the SPA fetches everything else from

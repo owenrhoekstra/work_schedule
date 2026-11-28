@@ -5,6 +5,7 @@ import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { landing } from "@/components/Settings/sections";
 import { meQueryOptions } from "@/queries/me";
 
 const { data: me, isPending } = useQuery(meQueryOptions());
@@ -13,11 +14,8 @@ const fullName = computed(() =>
   me.value ? `${me.value.first_name} ${me.value.last_name}`.trim() : "",
 );
 
-const isCompanyAdmin = computed(
-  () =>
-    me.value?.is_company_admin.find((a) => a.company_id === me.value?.current_company_id)?.status ??
-    false,
-);
+// Show Settings only when there's at least one section to land on.
+const canOpenSettings = computed(() => !!me.value && landing(me.value) !== null);
 
 const isPlatformAdmin = computed(() => me.value?.is_platform_admin ?? false);
 
@@ -81,15 +79,15 @@ const csrfToken = (() => {
           </Button>
 
           <Button
-            v-if="isCompanyAdmin"
+            v-if="canOpenSettings"
             as-child
             variant="outline"
             :class="[highlightHover, touchTarget]"
           >
-            <a href="/schedule/settings/">
+            <RouterLink :to="{ name: 'settings' }">
               <PhGear :class="iconSize" aria-hidden="true" />
               <span class="sr-only sm:not-sr-only">Settings</span>
-            </a>
+            </RouterLink>
           </Button>
 
           <Button

@@ -13,13 +13,14 @@ from django.contrib.auth.views import (
     PasswordChangeDoneView,
 )
 from django.shortcuts import redirect
-from django.urls import include, path, reverse
+from django.urls import include, path, re_path, reverse
 from django.utils import timezone
 from django.views.generic import RedirectView
 
 from accounts.api import csrf_token_view as accounts_csrf_view
 from accounts.api import login_view as accounts_login_view
 from accounts.views import OTPGatedPasswordChangeView, login_spa
+from schedule.views import app_spa
 from work_schedule import views as project_views
 from work_schedule.api.api import api
 from work_schedule.api.urls import register_routers
@@ -64,7 +65,7 @@ def _recently_verified(request, ttl=timedelta(minutes=5)):
         return False
     try:
         ts = datetime.fromisoformat(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     if timezone.is_naive(ts):
         ts = timezone.make_aware(ts)
@@ -199,4 +200,5 @@ urlpatterns = [
     ),
     path("api/v1/csrf/", accounts_csrf_view, name="api_csrf"),
     path("api/v1/", api.urls),
+    re_path(r"^settings/", app_spa, name="settings_spa"),
 ]

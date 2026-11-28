@@ -27,19 +27,25 @@ export interface TeamAdmin {
 }
 
 export interface CurrentUser {
-		id: string;
-		first_name: string;
-		last_name: string;
-		is_platform_admin: boolean;
-		is_company_admin: CompanyAdmin[];
-		is_team_admin: TeamAdmin[];
-		permissions: string[];
-		current_company_id: string | null;
-		current_team_id: string | null;
-		companies: CompanyMembership[];
-		teams: TeamMembership[];
-		available_scopes: string[];
-	}
+  id: string;
+  first_name: string;
+  last_name: string;
+  is_platform_admin: boolean;
+  is_company_admin: CompanyAdmin[];
+  is_team_admin: TeamAdmin[];
+  permissions: string[];
+  current_company_id: string | null;
+  current_team_id: string | null;
+  companies: CompanyMembership[];
+  teams: TeamMembership[];
+  available_scopes: string[];
+}
+
+export function isCompanyAdmin(me: CurrentUser): boolean {
+  return (
+    me.is_platform_admin || me.is_company_admin.some((c) => c.status && c.company_id === me.current_company_id)
+  );
+}
 
 // /me carries permissions + company context. 30s staleness means a
 // company switch or deactivation surfaces within half a minute without
