@@ -13,6 +13,9 @@ from datetime import date
 
 from django.db import transaction
 
+from schedule.errors import FieldError, RuleError
+from schedule.models import Company
+
 from . import notifications
 from .models import Employee, ShiftOverride
 from .scheduling import _cell_display, _ordinal, _parse_time
@@ -110,3 +113,40 @@ def apply_override(
         notification_sent=notification_sent,
         notification_error=notification_error,
     )
+
+
+# ---------------------------------------------------------------------------
+# Append to schedule/services.py (and add the two imports at the top).
+#
+#   from schedule.errors import FieldError, RuleError
+#   from schedule.models import Company        # if not already imported
+# ---------------------------------------------------------------------------
+
+
+def update_company(company, *, name=None, allow_member_view_all=None):
+    """Update the settings-editable fields of a company.
+
+    None means "leave unchanged". The slug is deliberately never touched:
+    it's an identifier (unique, reserved for per-tenant routing), so it's
+    set once at creation and frozen. cycle_epoch is also not editable
+    here: changing it would shift every multi-week rotation.
+    """
+    changed = []
+
+    if name is not None:
+        name = name.strip()
+        if not name:
+            raise FieldError("name", "Company name is required.")
+        limit = Company._meta.get_field("name").max_length
+        if len(name) > limit:
+            raise FieldError("name", f"Use {limit} characters or fewer.")
+        company.name = name
+        changed.append("name")
+
+    if allow_member_view_all is not None:
+        company.allow_member_view_all = allow_member_view_all
+        changed.append("allow_member_view_all")
+
+    if changed:
+        company.save(update_fields=changed)
+    return company

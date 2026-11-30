@@ -194,7 +194,9 @@ const emptyMessage = computed(() =>
             </td>
             <td class="px-4 py-3">
               <span v-if="e.team_name">{{ e.team_name }}</span>
-              <span v-else class="text-muted-foreground">No team</span>
+              <span v-else class="text-amber-700 dark:text-amber-400">
+                No team<span class="sr-only"> (not shown on the schedule)</span>
+              </span>
             </td>
             <td class="px-4 py-3">
               <span v-if="e.role_name">{{ e.role_name }}</span>
