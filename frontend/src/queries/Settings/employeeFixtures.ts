@@ -3,7 +3,6 @@
 
 import { validationError } from "@/queries/Settings/fixtures";
 import { defaultAssignment, registerEmployee } from "@/queries/Settings/teamFixtures";
-import { listTitles } from "@/queries/Settings/titleFixtures";
 import type { Employee, EmployeeCreate, EmployeeStatus } from "@/types/Settings/employee";
 
 interface Rec {
@@ -74,11 +73,14 @@ export function createEmployee(body: EmployeeCreate): Employee {
   }
   if (!body.start_date) throw validationError("start_date", "Choose a start date.");
 
+  // Titles are on the real API now (titleFixtures is gone). This fixture
+  // is about to be replaced by the real API in the Employees commit; until
+  // then, pass title_id through as the display string. Employees created
+  // in the interim will show their title as a raw UUID — cosmetic,
+  // transient. The real API resolves title_id → Title.name server-side.
   let title: string | null = null;
   if (body.title_id) {
-    const t = listTitles("").find((x) => x.id === body.title_id);
-    if (!t) throw validationError("title_id", "That title doesn't exist.");
-    title = t.name;
+    title = body.title_id;
   }
 
   const r: Rec = {

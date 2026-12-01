@@ -1,22 +1,16 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/vue-query";
 import { type MaybeRefOrGetter, toValue } from "vue";
-import { fakeDelay } from "@/queries/Settings//fixtures";
-import * as fx from "@/queries/Settings//titleFixtures";
+import { request } from "@/composables/useApi";
+import type { Title } from "@/types/Settings/titles";
 
 export const titleKeys = {
   list: (companyId: string) => ["titles", companyId] as const,
 };
 
-const call = async <T>(fn: () => T): Promise<T> => {
-  await fakeDelay();
-  return fn();
-};
-
 export function titlesQueryOptions(companyId: string | null) {
   return queryOptions({
     queryKey: titleKeys.list(companyId ?? ""),
-    // SWAP: request<Title[]>(`/companies/${companyId}/titles/`)
-    queryFn: () => call(() => fx.listTitles(companyId as string)),
+    queryFn: () => request<Title[]>(`/companies/${companyId}/titles/`),
     enabled: !!companyId,
     staleTime: 60_000,
   });
@@ -25,11 +19,11 @@ export function titlesQueryOptions(companyId: string | null) {
 // Titles also appear on employee rows, so refresh those too.
 function useTitleMutation<V, R>(
   companyId: MaybeRefOrGetter<string | null>,
-  fn: (companyId: string, v: V) => R,
+  fn: (companyId: string, v: V) => Promise<R>,
 ) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: V) => call(() => fn(toValue(companyId) as string, v)),
+    mutationFn: (v: V) => fn(toValue(companyId) as string, v),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["titles"] });
       void qc.invalidateQueries({ queryKey: ["employees"] });
@@ -39,11 +33,20 @@ function useTitleMutation<V, R>(
 
 type Cid = MaybeRefOrGetter<string | null>;
 
-// SWAP: POST /companies/<id>/titles/
-export const useCreateTitle = (c: Cid) => useTitleMutation(c, fx.createTitle);
-// SWAP: PATCH /companies/<id>/titles/<tid>/
+export const useCreateTitle = (c: Cid) =>
+  useTitleMutation(c, (cid, v: { name: string }) =>
+    request<Title>(`/companies/${cid}/titles/`, { method: "POST", body: v }),
+  );
+
 export const useUpdateTitle = (c: Cid) =>
-  useTitleMutation(c, (_cid, v: { id: string; name: string }) => fx.updateTitle(v.id, v));
-// SWAP: DELETE /companies/<id>/titles/<tid>/
+  useTitleMutation(c, (cid, v: { id: string; name: string }) =>
+    request<Title>(`/companies/${cid}/titles/${v.id}/`, {
+      method: "PATCH",
+      body: { name: v.name },
+    }),
+  );
+
 export const useDeleteTitle = (c: Cid) =>
-  useTitleMutation(c, (_cid, id: string) => fx.deleteTitle(id));
+  useTitleMutation(c, (cid, id: string) =>
+    request<void>(`/companies/${cid}/titles/${id}/`, { method: "DELETE" }),
+  );

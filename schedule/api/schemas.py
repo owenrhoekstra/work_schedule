@@ -166,3 +166,16 @@ class FlagIn(Schema):
 
 class WelcomeOut(Schema):
     sent: bool
+
+
+class TitleSchema(Schema):
+    id: str
+    name: str
+
+
+class TitleCreate(Schema):
+    name: str
+
+
+class TitleUpdate(Schema):
+    name: str
