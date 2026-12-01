@@ -1,15 +1,9 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/vue-query";
-import * as fx from "@/queries/Settings/employeeFixtures";
-import { fakeDelay } from "@/queries/Settings/fixtures";
-import type { EmployeeCreate, EmployeeStatus } from "@/types/Settings/employee";
+import { request } from "@/composables/useApi";
+import type { Employee, EmployeeCreate, EmployeeStatus } from "@/types/Settings/employee";
 
 export const employeeKeys = {
   list: (status: EmployeeStatus) => ["employees", status] as const,
-};
-
-const call = async <T>(fn: () => T): Promise<T> => {
-  await fakeDelay();
-  return fn();
 };
 
 // Status is a server-side filter; search and sort happen in the browser
@@ -17,8 +11,7 @@ const call = async <T>(fn: () => T): Promise<T> => {
 export function employeesQueryOptions(status: EmployeeStatus) {
   return queryOptions({
     queryKey: employeeKeys.list(status),
-    // SWAP: request<Employee[]>("/employees/", { query: { status } })
-    queryFn: () => call(() => fx.listEmployees(status)),
+    queryFn: () => request<Employee[]>(`/employees/?status=${status}`),
     staleTime: 30_000,
   });
 }
@@ -26,12 +19,12 @@ export function employeesQueryOptions(status: EmployeeStatus) {
 export function useCreateEmployee() {
   const qc = useQueryClient();
   return useMutation({
-    // SWAP: request<Employee>("/employees/", { method: "POST", body })
-    mutationFn: (body: EmployeeCreate) => call(() => fx.createEmployee(body)),
+    mutationFn: (body: EmployeeCreate) =>
+      request<Employee>("/employees/", { method: "POST", body }),
     onSuccess: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: ["employees"] }),
-        qc.invalidateQueries({ queryKey: ["employee-options"] }), // team assign picker
+        qc.invalidateQueries({ queryKey: ["employee-options"] }),
       ]),
   });
 }

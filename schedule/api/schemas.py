@@ -179,3 +179,29 @@ class TitleCreate(Schema):
 
 class TitleUpdate(Schema):
     name: str
+
+
+class EmployeeSchema(Schema):
+    id: str
+    first_name: str
+    last_name: str
+    title: str | None
+    email: str
+    team_name: str | None
+    role_name: str | None
+    start_date: str
+    last_day: str | None
+    is_active: bool
+
+
+class EmployeeCreate(Schema):
+    first_name: str
+    last_name: str
+    email: str
+    start_date: str
+    title_id: str | None = None
+
+
+class EmployeeOptionSchema(Schema):
+    id: str
+    name: str

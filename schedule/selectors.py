@@ -369,6 +369,81 @@ def _default_team_assignment(employee):
     return max(active, key=lambda tl: tl.valid_from)
 
 
+def _employee_list_row(employee):
+    """Employee → Settings → Employees list dict.
+
+    `title` is the label (e.g. "Dr."), not the id. `team_name` /
+    `role_name` are the default team assignment; null for unassigned
+    employees.
+    """
+    default_team = _default_team_assignment(employee)
+    return {
+        "id": str(employee.id),
+        "first_name": employee.first_name,
+        "last_name": employee.last_name,
+        "title": employee.title.name if employee.title else None,
+        "email": employee.email,
+        "team_name": default_team.team.name if default_team else None,
+        "role_name": (
+            default_team.role.name if default_team and default_team.role else None
+        ),
+        "start_date": employee.start_date.isoformat(),
+        "last_day": employee.last_day.isoformat() if employee.last_day else None,
+        "is_active": employee.is_active,
+    }
+
+
+def employees_for_list(company, status):
+    """Active or former employees at a company, in the Settings list shape.
+
+    "Active" means last_day IS NULL or in the future. "Former" means
+    last_day in the past. This is NOT the same as Employee.is_active —
+    that flag flips false the moment a deactivation is scheduled, so a
+    future-dated deactivation is active-status but is_active=False.
+    """
+    from django.db.models import Q
+    from django.utils import timezone as _tz
+
+    today = _tz.localdate()
+    qs = Employee.objects.filter(company=company)
+    if status == "active":
+        qs = qs.filter(Q(last_day__isnull=True) | Q(last_day__gte=today))
+    elif status == "former":
+        qs = qs.filter(last_day__lt=today)
+    else:
+        raise ValueError(f"Unknown status: {status!r}")
+
+    qs = (
+        qs.select_related("title")
+        .prefetch_related("team_links__team", "team_links__role")
+        .order_by("last_name", "first_name")
+    )
+    return [_employee_list_row(e) for e in qs]
+
+
+def employees_for_options(company):
+    """Active employees at a company, shaped for the assign/grant pickers.
+
+    Only id and display name; no need to ship email, dates, team info.
+    """
+    from django.db.models import Q
+    from django.utils import timezone as _tz
+
+    today = _tz.localdate()
+    qs = (
+        Employee.objects.filter(company=company)
+        .filter(Q(last_day__isnull=True) | Q(last_day__gte=today))
+        .order_by("last_name", "first_name")
+    )
+    return [
+        {
+            "id": str(e.id),
+            "name": f"{e.first_name} {e.last_name}".strip(),
+        }
+        for e in qs
+    ]
+
+
 def _employee_week_row(employee, week_start, overrides_by_employee, day_overrides):
     week_dates = [week_start + timedelta(days=d) for d in DAYS]
     pattern = _pattern_for_week(employee, week_start)
@@ -540,3 +615,5 @@ def week_row_for(company, employee, week_start):
     return _employee_week_row(
         employee, week_start, overrides_by_employee, day_overrides
     )
+
+
