@@ -1,24 +1,18 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/vue-query";
 import { type MaybeRefOrGetter, toValue } from "vue";
+import { request } from "@/composables/useApi";
 import { meQueryOptions } from "@/queries/me";
-import { fakeDelay } from "@/queries/Settings/fixtures";
-import * as fx from "@/queries/Settings/memberFixtures";
+import type { CompanyMember } from "@/types/Settings/member";
 
 export const memberKeys = {
   list: (companyId: string) => ["members", companyId] as const,
-};
-
-const call = async <T>(fn: () => T): Promise<T> => {
-  await fakeDelay();
-  return fn();
 };
 
 // Active and pending together; the UI splits them.
 export function membersQueryOptions(companyId: string | null) {
   return queryOptions({
     queryKey: memberKeys.list(companyId ?? ""),
-    // SWAP: request<CompanyMember[]>(`/companies/${companyId}/memberships/`)
-    queryFn: () => call(() => fx.listCompanyMembers(companyId as string)),
+    queryFn: () => request<CompanyMember[]>(`/companies/${companyId}/memberships/`),
     enabled: !!companyId,
     staleTime: 30_000,
   });
@@ -26,15 +20,19 @@ export function membersQueryOptions(companyId: string | null) {
 
 type Cid = MaybeRefOrGetter<string | null>;
 
-// `refreshMe`: admin changes can alter the current user's own permissions.
+// `refreshMe`: admin changes can alter the current user's own permissions
+// (if they revoked their own admin status).
 function useMemberMutation<R>(
   companyId: Cid,
-  fn: (companyId: string, userId: string) => R,
+  action: "approve" | "reject" | "grant-admin" | "revoke-admin",
   opts: { refreshMe?: boolean } = {},
 ) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (userId: string) => call(() => fn(toValue(companyId) as string, userId)),
+    mutationFn: (userId: string) =>
+      request<R>(`/companies/${toValue(companyId)}/memberships/${userId}/${action}/`, {
+        method: "POST",
+      }),
     onSuccess: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: ["members"] }),
@@ -43,13 +41,12 @@ function useMemberMutation<R>(
   });
 }
 
-// SWAP: POST /companies/<id>/memberships/<uid>/approve/
-export const useApproveMember = (c: Cid) => useMemberMutation(c, fx.approveMember);
-// SWAP: POST /companies/<id>/memberships/<uid>/reject/
-export const useRejectMember = (c: Cid) => useMemberMutation(c, fx.rejectMember);
-// SWAP: POST /companies/<id>/memberships/<uid>/grant-admin/
+export const useApproveMember = (c: Cid) => useMemberMutation<CompanyMember>(c, "approve");
+
+export const useRejectMember = (c: Cid) => useMemberMutation<void>(c, "reject");
+
 export const useGrantCompanyAdmin = (c: Cid) =>
-  useMemberMutation(c, fx.grantCompanyAdmin, { refreshMe: true });
-// SWAP: POST /companies/<id>/memberships/<uid>/revoke-admin/
+  useMemberMutation<CompanyMember>(c, "grant-admin", { refreshMe: true });
+
 export const useRevokeCompanyAdmin = (c: Cid) =>
-  useMemberMutation(c, fx.revokeCompanyAdmin, { refreshMe: true });
+  useMemberMutation<CompanyMember>(c, "revoke-admin", { refreshMe: true });

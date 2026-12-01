@@ -205,3 +205,13 @@ class EmployeeCreate(Schema):
 class EmployeeOptionSchema(Schema):
     id: str
     name: str
+
+
+class CompanyMemberSchema(Schema):
+    user_id: str
+    name: str
+    email: str
+    status: str  # "pending" | "active"
+    role: str  # "admin" | "member"
+    employee_id: str | None
+    requested_at: str | None

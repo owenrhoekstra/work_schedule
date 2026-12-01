@@ -617,3 +617,56 @@ def week_row_for(company, employee, week_start):
     )
 
 
+def company_members_for_list(company):
+    """All CompanyMembership rows at a company, in the Settings list shape.
+
+    Active and pending together; the UI splits them. Name/email prefer
+    the linked Employee's values (Employee is source of truth for
+    name/email); fall back to User for admin-only members.
+
+    `requested_at` is populated for pending memberships only. Uses
+    created_at.date() — the closest thing we have without a dedicated
+    field. Good enough for a "requested 2 days ago" hint; not for
+    audit.
+    """
+    from schedule.models import CompanyMembership
+
+    memberships = list(
+        CompanyMembership.objects.filter(company=company)
+        .select_related("user")
+        .order_by("status", "user__last_name", "user__first_name")
+    )
+    user_ids = [m.user_id for m in memberships]
+    employees_by_user = {
+        e.user_id: e
+        for e in Employee.objects.filter(
+            company=company, user_id__in=user_ids
+        ).only("user_id", "id", "first_name", "last_name", "email")
+    }
+    rows = []
+    for m in memberships:
+        emp = employees_by_user.get(m.user_id)
+        if emp:
+            name = f"{emp.first_name} {emp.last_name}".strip()
+            email = emp.email
+            employee_id = str(emp.id)
+        else:
+            name = f"{m.user.first_name} {m.user.last_name}".strip() or m.user.username
+            email = m.user.email
+            employee_id = None
+        rows.append(
+            {
+                "user_id": str(m.user_id),
+                "name": name,
+                "email": email,
+                "status": m.status,
+                "role": m.role,
+                "employee_id": employee_id,
+                "requested_at": (
+                    m.created_at.date().isoformat()
+                    if m.status == CompanyMembership.STATUS_PENDING
+                    else None
+                ),
+            }
+        )
+    return rows

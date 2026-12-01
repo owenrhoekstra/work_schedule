@@ -3,6 +3,7 @@
 from accounts.api import me_router, teams_router
 from accounts.api import router as accounts_router
 from schedule.api import router as schedule_router
+from schedule.api.members import members_router
 from schedule.api.settings_employees import employees_router
 from schedule.api.titles import titles_router
 from work_schedule.api.api import api
@@ -22,5 +23,6 @@ def register_routers() -> None:
     api.add_router("/companies/", company_router)
     # Titles: /companies/<uuid>/titles/ — same prefix, distinct subpath.
     api.add_router("/companies/", titles_router)
+    api.add_router("/companies/", members_router)
     api.add_router("/employees/", employees_router)
     api.add_router("/teams/", teams_router)
