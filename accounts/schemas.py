@@ -62,6 +62,7 @@ class MeResponse(Schema):
     id: str
     first_name: str
     last_name: str
+    email: str
     is_platform_admin: bool
     is_company_admin: list[CompanyAdminMe]
     is_team_admin: list[TeamAdminMe]
@@ -71,3 +72,14 @@ class MeResponse(Schema):
     companies: list[CompanySchema]
     teams: list[TeamMembershipSchema]
     available_scopes: list[str]
+
+
+class MeUpdate(Schema):
+    first_name: str
+    last_name: str
+
+
+class ProfileOut(Schema):
+    first_name: str
+    last_name: str
+    email: str

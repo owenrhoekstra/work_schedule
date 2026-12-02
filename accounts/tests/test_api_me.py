@@ -208,3 +208,130 @@ class MeEndpointTests(TestCase):
 
         data = self.client.get("/api/v1/me/").json()
         self.assertIn("company", data["available_scopes"])
+
+
+class MeUpdateTests(TestCase):
+    def setUp(self):
+        self.company = make_company()
+        self.user = make_management_user(company=self.company)
+        self.user.first_name = "Ada"
+        self.user.last_name = "Lovelace"
+        self.user.email = "ada@example.com"
+        self.user.save()
+
+    def _patch(self, body):
+        return self.client.patch(
+            "/api/v1/me/", data=body, content_type="application/json"
+        )
+
+    def test_get_includes_email(self):
+        login_as(self.client, self.user, self.company)
+        data = self.client.get("/api/v1/me/").json()
+        self.assertEqual(data["email"], "ada@example.com")
+
+    def test_patch_updates_name(self):
+        login_as(self.client, self.user, self.company)
+        res = self._patch({"first_name": "Augusta", "last_name": "King"})
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["first_name"], "Augusta")
+        self.assertEqual(data["last_name"], "King")
+        self.assertEqual(data["email"], "ada@example.com")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, "Augusta")
+        self.assertEqual(self.user.last_name, "King")
+
+    def test_patch_trims_whitespace(self):
+        login_as(self.client, self.user, self.company)
+        res = self._patch({"first_name": "  Ada  ", "last_name": "  Lovelace  "})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["first_name"], "Ada")
+        self.assertEqual(res.json()["last_name"], "Lovelace")
+
+    def test_patch_does_not_touch_email(self):
+        login_as(self.client, self.user, self.company)
+        self._patch({"first_name": "New", "last_name": "Name"})
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "ada@example.com")
+
+    def test_patch_blank_first_name_is_field_error(self):
+        login_as(self.client, self.user, self.company)
+        res = self._patch({"first_name": "  ", "last_name": "Lovelace"})
+        self.assertEqual(res.status_code, 422)
+        self.assertEqual(res.json()["detail"][0]["loc"][-1], "first_name")
+
+    def test_patch_blank_last_name_is_field_error(self):
+        login_as(self.client, self.user, self.company)
+        res = self._patch({"first_name": "Ada", "last_name": "  "})
+        self.assertEqual(res.status_code, 422)
+        self.assertEqual(res.json()["detail"][0]["loc"][-1], "last_name")
+
+    def test_patch_overlong_first_name_is_field_error(self):
+        login_as(self.client, self.user, self.company)
+        res = self._patch({"first_name": "x" * 151, "last_name": "Lovelace"})
+        self.assertEqual(res.status_code, 422)
+        self.assertEqual(res.json()["detail"][0]["loc"][-1], "first_name")
+
+    def test_patch_anonymous_is_401(self):
+        res = self._patch({"first_name": "Ada", "last_name": "Lovelace"})
+        self.assertEqual(res.status_code, 401)
+
+    def test_patch_missing_last_name_is_422(self):
+        # Pydantic schema rejects missing field before the handler runs.
+        login_as(self.client, self.user, self.company)
+        res = self._patch({"first_name": "Ada"})
+        self.assertEqual(res.status_code, 422)
+
+    def test_patch_syncs_linked_employee_at_current_company(self):
+        from datetime import date
+
+        from schedule.models import Employee
+
+        emp = Employee.objects.create(
+            company=self.company,
+            first_name="Ada",
+            last_name="Lovelace",
+            email="ada@example.com",
+            user=self.user,
+            start_date=date(2025, 1, 5),
+        )
+        login_as(self.client, self.user, self.company)
+        res = self._patch({"first_name": "Augusta", "last_name": "King"})
+        self.assertEqual(res.status_code, 200)
+        emp.refresh_from_db()
+        self.assertEqual(emp.first_name, "Augusta")
+        self.assertEqual(emp.last_name, "King")
+
+    def test_patch_does_not_touch_other_company_employee(self):
+        from datetime import date
+
+        from schedule.models import Employee
+        from schedule.tests.factories import make_company, make_employee
+
+        # User has an Employee at a second company; only the current
+        # company's Employee should be updated.
+        other = make_company(name="Other", slug="other")
+        self.user.company_memberships.create(
+            company=other, role="admin", status="active"
+        )
+        other_emp = Employee.objects.create(
+            company=other,
+            first_name="Ada",
+            last_name="Lovelace",
+            email="ada-other@example.com",
+            user=self.user,
+            start_date=date(2025, 1, 5),
+        )
+        Employee.objects.create(
+            company=self.company,
+            first_name="Ada",
+            last_name="Lovelace",
+            email="ada@example.com",
+            user=self.user,
+            start_date=date(2025, 1, 5),
+        )
+        login_as(self.client, self.user, self.company)
+        self._patch({"first_name": "Augusta", "last_name": "King"})
+        other_emp.refresh_from_db()
+        self.assertEqual(other_emp.first_name, "Ada")
+        self.assertEqual(other_emp.last_name, "Lovelace")

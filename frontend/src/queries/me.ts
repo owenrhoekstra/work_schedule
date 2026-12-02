@@ -30,6 +30,7 @@ export interface CurrentUser {
   id: string;
   first_name: string;
   last_name: string;
+  email: string;
   is_platform_admin: boolean;
   is_company_admin: CompanyAdmin[];
   is_team_admin: TeamAdmin[];
