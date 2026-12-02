@@ -225,10 +225,11 @@ class TeamsApiTests(TestCase):
     # --- delete ------------------------------------------------------
 
     def test_delete_empty_team(self):
+        empty = Team.objects.create(company=self.company, name="Empty")
         self.client.force_login(self.admin)
-        res = self.client.delete(self._team_url(self.team_a.id))
+        res = self.client.delete(self._team_url(empty.id))
         self.assertEqual(res.status_code, 204)
-        self.assertFalse(Team.objects.filter(pk=self.team_a.id).exists())
+        self.assertFalse(Team.objects.filter(pk=empty.id).exists())
 
     def test_delete_with_members_is_409(self):
         emp = _emp(self.company, "a@x.com")
@@ -238,7 +239,7 @@ class TeamsApiTests(TestCase):
         self.client.force_login(self.admin)
         res = self.client.delete(self._team_url(self.team_a.id))
         self.assertEqual(res.status_code, 409)
-        self.assertIn("members", res.json()["detail"])
+        self.assertIn("history", res.json()["detail"])
         self.assertTrue(Team.objects.filter(pk=self.team_a.id).exists())
 
     def test_delete_team_admin_403(self):
@@ -377,7 +378,9 @@ class TeamsApiTests(TestCase):
         res = self.client.delete(self._team_url(self.team_a.id, f"employees/{emp.id}/"))
         self.assertEqual(res.status_code, 204)
         self.assertFalse(
-            EmployeeTeam.objects.filter(employee=emp, team=self.team_a).exists()
+            EmployeeTeam.objects.filter(
+                employee=emp, team=self.team_a, valid_to__isnull=True
+            ).exists()
         )
 
     # --- admins ------------------------------------------------------

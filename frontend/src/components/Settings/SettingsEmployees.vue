@@ -11,10 +11,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateMedium } from "@/lib/format";
 import { employeesQueryOptions } from "@/queries/Settings/employees";
 import type { Employee, EmployeeStatus } from "@/types/Settings/employee";
+import { meQueryOptions } from "@/queries/me";
 
 // Every section receives this; the employees list has no detail view
 // (rows link out to the Django employee page).
 defineProps<{ itemId?: string }>();
+
+const { data: me } = useQuery(meQueryOptions());
+const companyId = computed(() => me.value?.current_company_id ?? null);
 
 type SortKey = "name" | "team" | "role" | "start_date" | "last_day";
 
@@ -40,7 +44,7 @@ const {
   data: employees,
   isPending,
   isError,
-} = useQuery(computed(() => employeesQueryOptions(status.value)));
+} = useQuery(computed(() => employeesQueryOptions(companyId.value, status.value)));
 
 const fullName = (e: Employee) => `${e.title ? `${e.title} ` : ""}${e.first_name} ${e.last_name}`;
 
