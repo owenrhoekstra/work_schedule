@@ -1,30 +1,32 @@
 import { queryOptions } from "@tanstack/vue-query";
-import { fakeDelay } from "@/queries/Settings/fixtures";
-import * as fx from "@/queries/Settings/teamFixtures";
+import { request } from "@/composables/useApi";
+import type { CompanyMember } from "@/types/Settings/member";
+import type { EmployeeOption, UserOption } from "@/types/Settings/teams";
 
-// Company-wide option lists for the assign/grant dialogs.
-// Full lists for now; switch to search-as-you-type if companies get big.
+// Picker options for the assign/grant dialogs. Both real endpoints now;
+// the fixture layer is gone.
 
 export function employeeOptionsQueryOptions(companyId: string | null) {
   return queryOptions({
     queryKey: ["employee-options", companyId ?? ""] as const,
-    // SWAP: request<EmployeeOption[]>("/employees/")  (active only)
-    queryFn: async () => {
-      await fakeDelay();
-      return fx.employeeOptions();
-    },
+    queryFn: () => request<EmployeeOption[]>("/employees/options/"),
     enabled: !!companyId,
     staleTime: 60_000,
   });
 }
 
+// No dedicated users/options endpoint — derive from the memberships
+// list, filter to active server-side once the API supports it.
+// (Today the memberships endpoint returns active + pending; filter
+// client-side.)
 export function userOptionsQueryOptions(companyId: string | null) {
   return queryOptions({
     queryKey: ["user-options", companyId ?? ""] as const,
-    // SWAP: request<UserOption[]>(`/companies/${companyId}/memberships/`)  (active members)
-    queryFn: async () => {
-      await fakeDelay();
-      return fx.userOptions();
+    queryFn: async (): Promise<UserOption[]> => {
+      const members = await request<CompanyMember[]>(`/companies/${companyId}/memberships/`);
+      return members
+        .filter((m) => m.status === "active")
+        .map((m) => ({ id: m.user_id, name: m.name, email: m.email }));
     },
     enabled: !!companyId,
     staleTime: 60_000,

@@ -215,3 +215,63 @@ class CompanyMemberSchema(Schema):
     role: str  # "admin" | "member"
     employee_id: str | None
     requested_at: str | None
+
+
+class TeamSchema(Schema):
+    id: str
+    name: str
+    allow_member_view_all: bool
+    member_count: int
+
+
+class TeamCreate(Schema):
+    name: str
+    allow_member_view_all: bool = False
+
+
+class TeamUpdate(Schema):
+    name: str
+    allow_member_view_all: bool
+
+
+class TeamMemberSchema(Schema):
+    employee_id: str
+    name: str
+    is_default: bool
+    role_id: str | None
+    valid_from: str
+
+
+class AssignMember(Schema):
+    employee_id: str
+    is_default: bool = False
+    valid_from: str
+
+
+class UpdateMemberRole(Schema):
+    role_id: str | None = None
+
+
+class TeamAdminSchema(Schema):
+    user_id: str
+    name: str
+    email: str
+
+
+class GrantAdminBody(Schema):
+    user_id: str
+
+
+class TeamRoleSchema(Schema):
+    id: str
+    name: str
+    position: int
+
+
+class TeamRoleCreate(Schema):
+    name: str
+
+
+class TeamRoleUpdate(Schema):
+    name: str | None = None
+    position: int | None = None

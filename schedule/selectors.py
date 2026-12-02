@@ -20,6 +20,7 @@ from .models import (
     Employee,
     EmployeeTeam,
     ShiftOverride,
+    Team,
     TeamMembership,
 )
 from .scheduling import (
@@ -639,9 +640,9 @@ def company_members_for_list(company):
     user_ids = [m.user_id for m in memberships]
     employees_by_user = {
         e.user_id: e
-        for e in Employee.objects.filter(
-            company=company, user_id__in=user_ids
-        ).only("user_id", "id", "first_name", "last_name", "email")
+        for e in Employee.objects.filter(company=company, user_id__in=user_ids).only(
+            "user_id", "id", "first_name", "last_name", "email"
+        )
     }
     rows = []
     for m in memberships:
@@ -670,3 +671,121 @@ def company_members_for_list(company):
             }
         )
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Settings → Teams
+# ---------------------------------------------------------------------------
+
+
+def _team_row(team, member_count: int | None = None) -> dict:
+    """Team → Settings list/detail row.
+
+    member_count: active EmployeeTeam assignments only. Caller may
+    pre-annotate the queryset; otherwise this does a COUNT per team.
+    """
+    if member_count is None:
+        member_count = team.employee_links.filter(valid_to__isnull=True).count()
+    return {
+        "id": str(team.id),
+        "name": team.name,
+        "allow_member_view_all": team.allow_member_view_all,
+        "member_count": member_count,
+    }
+
+
+def team_list_for_user(company, viewer) -> list[dict]:
+    """Teams visible in Settings → Teams for `viewer`.
+
+    Company admins see every team in the company. Team admins see only
+    the teams they administer. Anyone else gets an empty list — the
+    frontend hides the Teams tab for non-admins, so this is a
+    defensive default, not the primary gate.
+    """
+    from django.db.models import Count, Q
+
+    from work_schedule.auth import is_company_admin
+
+    if is_company_admin(viewer, company):
+        qs = Team.objects.filter(company=company)
+    else:
+        team_ids = TeamMembership.objects.filter(
+            user=viewer,
+            role="admin",
+            valid_to__isnull=True,
+            team__company=company,
+        ).values_list("team_id", flat=True)
+        qs = Team.objects.filter(company=company, pk__in=team_ids)
+
+    qs = qs.annotate(
+        _member_count=Count(
+            "employee_links",
+            filter=Q(employee_links__valid_to__isnull=True),
+        )
+    ).order_by("name")
+    return [_team_row(t, t._member_count) for t in qs]
+
+
+def team_members_rows(team) -> list[dict]:
+    """Active EmployeeTeam assignments for one team.
+
+    Sorted by employee last_name, first_name. Returns the fixture's
+    TeamMember shape: no role_name (frontend joins against roles list).
+    """
+    links = (
+        team.employee_links.filter(valid_to__isnull=True)
+        .select_related("employee")
+        .order_by("employee__last_name", "employee__first_name")
+    )
+    return [
+        {
+            "employee_id": str(link.employee_id),
+            "name": (f"{link.employee.first_name} {link.employee.last_name}".strip()),
+            "is_default": link.is_default,
+            "role_id": str(link.role_id) if link.role_id else None,
+            "valid_from": link.valid_from.isoformat(),
+        }
+        for link in links
+    ]
+
+
+def team_admins_rows(team) -> list[dict]:
+    """Active TeamMembership admins for one team.
+
+    Name/email prefer the linked Employee at the team's company (Employee
+    is source of truth for name/email); fall back to User for admins who
+    aren't on the schedule.
+    """
+    memberships = list(
+        team.memberships.filter(role="admin", valid_to__isnull=True)
+        .select_related("user")
+        .order_by("user__last_name", "user__first_name")
+    )
+    user_ids = [m.user_id for m in memberships]
+    employees_by_user = {
+        e.user_id: e
+        for e in Employee.objects.filter(
+            company=team.company_id, user_id__in=user_ids
+        ).only("user_id", "first_name", "last_name", "email")
+    }
+    rows = []
+    for m in memberships:
+        emp = employees_by_user.get(m.user_id)
+        if emp:
+            name = f"{emp.first_name} {emp.last_name}".strip()
+            email = emp.email
+        else:
+            name = f"{m.user.first_name} {m.user.last_name}".strip() or m.user.username
+            email = m.user.email
+        rows.append({"user_id": str(m.user_id), "name": name, "email": email})
+    return rows
+
+
+def team_roles_rows(team) -> list[dict]:
+    """Sorted TeamRole list for one team. `position` is 0-based index in
+    the sorted list — the wire format the frontend uses for drag-reorder.
+    """
+    roles = list(team.team_roles.order_by("display_order", "name"))
+    return [
+        {"id": str(r.id), "name": r.name, "position": i} for i, r in enumerate(roles)
+    ]

@@ -24,7 +24,7 @@ from schedule.errors import FieldError
 from schedule.models import Employee, Title
 from schedule.selectors import employees_for_list, employees_for_options
 from work_schedule.api.auth import session_auth
-from work_schedule.api.permissions import HasPerm
+from work_schedule.api.permissions import HasPerm, MemberWithPerm
 
 from .schemas import EmployeeCreate, EmployeeOptionSchema, EmployeeSchema
 
@@ -36,7 +36,7 @@ employees_router = Router(tags=["employees"], auth=session_auth)
 # future "/{employee_id}/" route.
 @employees_router.get(
     "/options/",
-    auth=HasPerm("schedule.view_employee"),
+    auth=MemberWithPerm("schedule.view_employee"),
     response=list[EmployeeOptionSchema],
 )
 def list_employee_options(request):
