@@ -36,7 +36,7 @@ def is_platform_admin(user):
         return False
     if user.is_superuser or user.is_staff:
         return True
-    return user.groups.filter(name__in=["Platform Admin", "Management"]).exists()
+    return user.groups.filter(name__in=["Platform Admin"]).exists()
 
 
 def is_company_admin(user, company):
