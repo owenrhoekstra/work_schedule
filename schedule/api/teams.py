@@ -364,7 +364,7 @@ def unassign_member(request, team_id: str, employee_id: str):
 def list_admins(request, team_id: str):
     team = _team_in_company(request, team_id)
     _require_team_access(request, team)
-    return team_admins_rows(team.company, team)
+    return team_admins_rows(request.company, team)
 
 
 @team_detail_router.post(
@@ -454,7 +454,7 @@ def revoke_admin(request, team_id: str, user_id: str):
 def list_roles(request, team_id: str):
     team = _team_in_company(request, team_id)
     _require_team_access(request, team)
-    return team_roles_rows(team)
+    return team_roles_rows(request.company, team)
 
 
 @team_detail_router.post(
