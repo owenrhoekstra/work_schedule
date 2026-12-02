@@ -10,20 +10,26 @@ Covers:
 Every endpoint requires company admin (HasPerm includes the admin
 check) AND the specific schedule.* perm. Structural guard:
 revoke-admin blocks if the operation would leave the company with zero
-active admins — Company can never end up unmanageable.
+active admins — Company can never end up unmanageable. Concurrent
+revokes are serialized via select_for_update on the admin rows, so two
+simultaneous requests can't both see one remaining admin and both
+succeed.
 
-User.is_active is deliberately untouched: access is gated on
-CompanyMembership.status via viable_memberships. Conflating account
-state with membership state is the ISSUES.md bug we're actively
-avoiding.
+Promotion to admin grants all schedule.* perms; demotion revokes them
+unless the user is still admin somewhere. See schedule/admin_grants.py.
 """
 
 from uuid import UUID
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from ninja import Router
 from ninja.errors import HttpError
 
+from schedule.admin_grants import (
+    grant_company_admin_perms,
+    revoke_company_admin_perms,
+)
 from schedule.errors import RuleError
 from schedule.models import Company, CompanyMembership
 from schedule.selectors import company_members_for_list
@@ -36,9 +42,6 @@ members_router = Router(tags=["members"], auth=session_auth)
 
 
 def _get_company(request, company_id: UUID) -> Company:
-    """Company from the path must match session company. Platform
-    admins switch sessions via /companies/select/ — same discipline as
-    the titles and company profile endpoints."""
     company = request.company
     if company is None:
         raise HttpError(400, "No company in context.")
@@ -52,8 +55,17 @@ def _get_membership(company, user_id: str) -> CompanyMembership:
         return CompanyMembership.objects.select_related("user").get(
             company=company, user_id=user_id
         )
-    except CompanyMembership.DoesNotExist, ValueError:
+    except (
+        CompanyMembership.DoesNotExist,
+        ValueError,
+        DjangoValidationError,
+    ):
         raise HttpError(404, "Membership not found.")
+
+
+def _row_for(company, user_id: str) -> dict:
+    rows = company_members_for_list(company)
+    return next(r for r in rows if r["user_id"] == str(user_id))
 
 
 @members_router.get(
@@ -73,21 +85,25 @@ def list_memberships(request, company_id: UUID):
 )
 def approve_membership(request, company_id: UUID, user_id: str):
     company = _get_company(request, company_id)
-    m = _get_membership(company, user_id)
-    if m.status != CompanyMembership.STATUS_PENDING:
-        raise RuleError("That request was already handled.")
     with transaction.atomic():
+        try:
+            m = (
+                CompanyMembership.objects.select_for_update()
+                .select_related("user")
+                .get(company=company, user_id=user_id)
+            )
+        except (
+            CompanyMembership.DoesNotExist,
+            ValueError,
+            DjangoValidationError,
+        ):
+            raise HttpError(404, "Membership not found.")
+        if m.status != CompanyMembership.STATUS_PENDING:
+            raise RuleError("That request was already handled.")
         m.status = CompanyMembership.STATUS_ACTIVE
         m.role = CompanyMembership.ROLE_MEMBER
         m.save(update_fields=["status", "role"])
-    return company_members_for_list(company)[
-        # Re-derive the row so employee_id / name reflect post-approval state
-        next(
-            i
-            for i, r in enumerate(company_members_for_list(company))
-            if r["user_id"] == str(user_id)
-        )
-    ]
+    return _row_for(company, user_id)
 
 
 @members_router.post(
@@ -97,10 +113,20 @@ def approve_membership(request, company_id: UUID, user_id: str):
 )
 def reject_membership(request, company_id: UUID, user_id: str):
     company = _get_company(request, company_id)
-    m = _get_membership(company, user_id)
-    if m.status != CompanyMembership.STATUS_PENDING:
-        raise RuleError("That request was already handled.")
-    m.delete()
+    with transaction.atomic():
+        try:
+            m = CompanyMembership.objects.select_for_update().get(
+                company=company, user_id=user_id
+            )
+        except (
+            CompanyMembership.DoesNotExist,
+            ValueError,
+            DjangoValidationError,
+        ):
+            raise HttpError(404, "Membership not found.")
+        if m.status != CompanyMembership.STATUS_PENDING:
+            raise RuleError("That request was already handled.")
+        m.delete()
     return 204, None
 
 
@@ -116,15 +142,13 @@ def grant_admin(request, company_id: UUID, user_id: str):
         raise RuleError("Approve this person before making them an admin.")
     if m.role == CompanyMembership.ROLE_ADMIN:
         raise RuleError("Already an admin.")
-    m.role = CompanyMembership.ROLE_ADMIN
-    m.save(update_fields=["role"])
-    return company_members_for_list(company)[
-        next(
-            i
-            for i, r in enumerate(company_members_for_list(company))
-            if r["user_id"] == str(user_id)
-        )
-    ]
+    with transaction.atomic():
+        m.role = CompanyMembership.ROLE_ADMIN
+        m.save(update_fields=["role"])
+        # Grant perms so the SPA's admin controls (rendered from /me/
+        # permissions) match what the API will accept.
+        grant_company_admin_perms(m.user)
+    return _row_for(company, user_id)
 
 
 @members_router.post(
@@ -134,29 +158,38 @@ def grant_admin(request, company_id: UUID, user_id: str):
 )
 def revoke_admin(request, company_id: UUID, user_id: str):
     company = _get_company(request, company_id)
-    m = _get_membership(company, user_id)
-    if m.role != CompanyMembership.ROLE_ADMIN:
-        raise RuleError(f"{m.user} isn't an admin.")
 
-    # Guard: block if this would leave the company with no active admins.
-    other_active_admins = (
-        CompanyMembership.objects.filter(
-            company=company,
-            role=CompanyMembership.ROLE_ADMIN,
-            status=CompanyMembership.STATUS_ACTIVE,
+    with transaction.atomic():
+        # Lock every active admin row at this company so concurrent
+        # revokes serialize. Without this, two requests can both count
+        # one remaining admin, both succeed, and leave the company with
+        # zero admins.
+        admin_locks = list(
+            CompanyMembership.objects.select_for_update()
+            .select_related("user")
+            .filter(
+                company=company,
+                role=CompanyMembership.ROLE_ADMIN,
+                status=CompanyMembership.STATUS_ACTIVE,
+            )
         )
-        .exclude(pk=m.pk)
-        .count()
-    )
-    if other_active_admins == 0:
-        raise RuleError("A company needs at least one admin.")
+        target = next(
+            (a for a in admin_locks if str(a.user_id) == str(user_id)),
+            None,
+        )
+        if target is None:
+            # Either the user isn't admin, or a concurrent request
+            # already demoted them. Both are 409; use _get_membership
+            # for a clean error message.
+            m = _get_membership(company, user_id)
+            raise RuleError(f"{m.user} isn't an admin.")
 
-    m.role = CompanyMembership.ROLE_MEMBER
-    m.save(update_fields=["role"])
-    return company_members_for_list(company)[
-        next(
-            i
-            for i, r in enumerate(company_members_for_list(company))
-            if r["user_id"] == str(user_id)
-        )
-    ]
+        if len(admin_locks) <= 1:
+            raise RuleError("A company needs at least one admin.")
+
+        target.role = CompanyMembership.ROLE_MEMBER
+        target.save(update_fields=["role"])
+        # The lock-selected instance carries .user (select_related).
+        revoke_company_admin_perms(target.user)
+
+    return _row_for(company, user_id)

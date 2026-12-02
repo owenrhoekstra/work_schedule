@@ -308,10 +308,10 @@ def update_me(request, payload: MeUpdate):
         raise FieldError("first_name", "First name is required.")
     if not last:
         raise FieldError("last_name", "Last name is required.")
-    if len(first) > 150:
-        raise FieldError("first_name", "First name must be 150 characters or fewer.")
-    if len(last) > 150:
-        raise FieldError("last_name", "Last name must be 150 characters or fewer.")
+    if len(first) > 100:
+        raise FieldError("first_name", "First name must be 100 characters or fewer.")
+    if len(last) > 100:
+        raise FieldError("last_name", "Last name must be 100 characters or fewer.")
 
     user = request.user
     with transaction.atomic():

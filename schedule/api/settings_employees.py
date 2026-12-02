@@ -57,7 +57,7 @@ def list_employees(request, status: str = "active"):
 def _parse_start_date(raw: str) -> date:
     try:
         return date.fromisoformat(raw)
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         raise FieldError("start_date", "Choose a valid start date.")
 
 
@@ -88,7 +88,7 @@ def _resolve_title(company, title_id: str | None) -> Title | None:
         return None
     try:
         return Title.objects.get(pk=title_id, company=company)
-    except Title.DoesNotExist, ValueError:
+    except Title.DoesNotExist, ValueError, DjangoValidationError:
         raise FieldError("title_id", "That title doesn't exist.")
 
 

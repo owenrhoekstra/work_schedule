@@ -22,8 +22,19 @@ def _company(name, slug):
     return Company.objects.create(name=name, slug=slug, cycle_epoch=date(2026, 1, 5))
 
 
-def _user_at(company, role, username, *, perms=None):
-    user = make_manager_user(username=username)
+def _user_at(company, role, username, *, grant_perms=True):
+    """User with the given membership role at `company`.
+
+    grant_perms=True (default): all schedule.* perms (matches
+    make_manager_user). Set False to test promotion flows where the
+    user starts with no perms.
+    """
+    from schedule.tests.factories import make_member_user
+
+    if grant_perms:
+        user = make_manager_user(username=username)
+    else:
+        user = make_member_user(username=username)
     user.company_memberships.exclude(company=company).delete()
     CompanyMembership.objects.update_or_create(
         user=user,
@@ -489,3 +500,67 @@ class TeamsApiTests(TestCase):
         res = self.client.delete(self._team_url(self.team_a.id, f"roles/{role.id}/"))
         self.assertEqual(res.status_code, 204)
         self.assertFalse(TeamRole.objects.filter(pk=role.id).exists())
+
+    # --- role cross-tenant + permission-boundary tests ----------------
+
+    def test_create_role_other_tenant_404(self):
+        self.client.force_login(self.admin)
+        res = self._post(self._team_url(self.other_team.id, "roles/"), {"name": "Chef"})
+        self.assertEqual(res.status_code, 404)
+
+    def test_update_role_other_tenant_404(self):
+        other_role = TeamRole.objects.create(team=self.other_team, name="Foreign")
+        self.client.force_login(self.admin)
+        res = self._patch(
+            self._team_url(self.other_team.id, f"roles/{other_role.id}/"),
+            {"name": "Hijacked"},
+        )
+        self.assertEqual(res.status_code, 404)
+
+    def test_delete_role_other_tenant_404(self):
+        other_role = TeamRole.objects.create(team=self.other_team, name="Foreign")
+        self.client.force_login(self.admin)
+        res = self.client.delete(
+            self._team_url(self.other_team.id, f"roles/{other_role.id}/")
+        )
+        self.assertEqual(res.status_code, 404)
+
+    def test_create_role_team_admin_own_team_ok(self):
+        self.client.force_login(self.team_admin_user)
+        res = self._post(self._team_url(self.team_a.id, "roles/"), {"name": "Chef"})
+        self.assertEqual(res.status_code, 201)
+
+    def test_create_role_team_admin_other_team_403(self):
+        self.client.force_login(self.team_admin_user)
+        res = self._post(self._team_url(self.team_b.id, "roles/"), {"name": "Chef"})
+        self.assertEqual(res.status_code, 403)
+
+    def test_update_role_team_admin_other_team_403(self):
+        role_b = TeamRole.objects.create(team=self.team_b, name="Server")
+        self.client.force_login(self.team_admin_user)
+        res = self._patch(
+            self._team_url(self.team_b.id, f"roles/{role_b.id}/"),
+            {"name": "Hijacked"},
+        )
+        self.assertEqual(res.status_code, 403)
+
+    def test_delete_role_team_admin_other_team_403(self):
+        role_b = TeamRole.objects.create(team=self.team_b, name="Server")
+        self.client.force_login(self.team_admin_user)
+        res = self.client.delete(self._team_url(self.team_b.id, f"roles/{role_b.id}/"))
+        self.assertEqual(res.status_code, 403)
+
+    def test_update_member_role_other_tenant_404(self):
+        other_emp = _emp(self.other, "other@x.com")
+        EmployeeTeam.objects.create(
+            employee=other_emp,
+            team=self.other_team,
+            valid_from=date(2025, 1, 5),
+        )
+        other_role = TeamRole.objects.create(team=self.other_team, name="X")
+        self.client.force_login(self.admin)
+        res = self._patch(
+            self._team_url(self.other_team.id, f"employees/{other_emp.id}/"),
+            {"role_id": str(other_role.id)},
+        )
+        self.assertEqual(res.status_code, 404)

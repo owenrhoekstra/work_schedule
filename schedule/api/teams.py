@@ -1,51 +1,28 @@
 """Teams management (Settings → Teams).
 
-Endpoints:
-  GET    /companies/<cid>/teams/                 list (admin-scoped)
-  POST   /companies/<cid>/teams/                 create
-  GET    /teams/<tid>/                           detail
-  PATCH  /teams/<tid>/                           rename / toggle allow
-  DELETE /teams/<tid>/                           delete (must be empty)
-
-  GET    /teams/<tid>/employees/                 list assignments
-  POST   /teams/<tid>/employees/                 assign
-  PATCH  /teams/<tid>/employees/<eid>/           change role
-  DELETE /teams/<tid>/employees/<eid>/           unassign
-
-  GET    /teams/<tid>/memberships/               list admins
-  POST   /teams/<tid>/memberships/               grant admin (company admin)
-  DELETE /teams/<tid>/memberships/<uid>/         revoke admin (company admin)
-
-  GET    /teams/<tid>/roles/                     list roles
-  POST   /teams/<tid>/roles/                     create
-  PATCH  /teams/<tid>/roles/<rid>/               rename and/or move
-  DELETE /teams/<tid>/roles/<rid>/               delete (must be unused)
-
-Authz ladder:
-  - Company admin: full access to every endpoint at their company.
-  - Team admin: full access to member/role endpoints of teams they
-    administer; the team list is filtered in-body, team detail and
-    update use _require_team_access.
-  - Only company admin: create team, delete team, grant/revoke team
-    admin. Those use HasPerm (which requires company admin).
-  - Any authed member with the underlying perm: list teams (filtered
-    in-body), list team detail.
-
-Perm gates use MemberWithPerm because team admins pass perm checks
-without being company admins. The admin-level gate is enforced
-explicitly via _require_team_access, applied after the perm check.
+See module structure in prior version. Behavioral changes:
+  - unassign/revoke close with valid_to=today (history preserved)
+  - delete blocks when any employee or membership history exists
+  - assign_member rejects future valid_from (deferred to ISSUES.html)
+  - grant/revoke admin manage the user's team-admin perms
+  - all Model.DoesNotExist catches also catch ValueError + ValidationError
+    (str → UUID or str → int coercion errors)
 """
 
 from datetime import date as _date
 from uuid import UUID
 
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 from django.utils import timezone
 from ninja import Router
 from ninja.errors import HttpError
 
+from schedule.admin_grants import (
+    grant_team_admin_perms,
+    revoke_team_admin_perms,
+)
 from schedule.errors import FieldError, RuleError
 from schedule.models import (
     Company,
@@ -99,19 +76,16 @@ def _company_from_path(request, company_id: UUID) -> Company:
 
 
 def _team_in_company(request, team_id: str) -> Team:
-    """Fetch a team scoped to request.company. Coerces str → UUID,
-    ValueError → 404. Never returns a team from another tenant."""
     company = request.company
     if company is None:
         raise HttpError(400, "No company in context.")
     try:
         return Team.objects.get(pk=team_id, company=company)
-    except Team.DoesNotExist, ValueError:
+    except Team.DoesNotExist, ValueError, DjangoValidationError:
         raise HttpError(404, "Team not found.")
 
 
 def _require_team_access(request, team: Team) -> None:
-    """Company admin OR team admin of `team`. Else 403."""
     if getattr(request, "is_company_admin", False):
         return
     if not TeamMembership.objects.filter(
@@ -151,14 +125,14 @@ def _parse_date(field: str, raw: str) -> _date:
 def _employee_in_company(company: Company, employee_id: str) -> Employee:
     try:
         return Employee.objects.get(pk=employee_id, company=company)
-    except Employee.DoesNotExist, ValueError:
+    except Employee.DoesNotExist, ValueError, DjangoValidationError:
         raise FieldError("employee_id", "That employee doesn't exist.")
 
 
 def _role_on_team(team: Team, role_id: str) -> TeamRole:
     try:
         return TeamRole.objects.get(pk=role_id, team=team)
-    except TeamRole.DoesNotExist, ValueError:
+    except TeamRole.DoesNotExist, ValueError, DjangoValidationError:
         raise FieldError("role_id", "That role doesn't exist on this team.")
 
 
@@ -240,10 +214,20 @@ def update_team(request, team_id: str, payload: TeamUpdate):
     response={204: None},
 )
 def delete_team(request, team_id: str):
+    """Delete a team only if it has no assignment or admin history.
+
+    EmployeeTeam and TeamMembership carry valid_to for history; deleting
+    the team would cascade-erase every closed row too. A team that has
+    ever been used is undeletable — rename it instead.
+    """
     team = _team_in_company(request, team_id)
-    member_count = team.employee_links.filter(valid_to__isnull=True).count()
-    if member_count > 0:
-        raise RuleError("Remove all members from this team before deleting it.")
+    has_members = team.employee_links.exists()
+    has_admins = team.memberships.exists()
+    if has_members or has_admins:
+        raise RuleError(
+            "This team has assignment or admin history and can't be "
+            "deleted. Rename it instead."
+        )
     team.delete()
     return 204, None
 
@@ -261,7 +245,7 @@ def delete_team(request, team_id: str):
 def list_members(request, team_id: str):
     team = _team_in_company(request, team_id)
     _require_team_access(request, team)
-    return team_members_rows(team)
+    return team_members_rows(request.company, team)
 
 
 @team_detail_router.post(
@@ -274,6 +258,12 @@ def assign_member(request, team_id: str, payload: AssignMember):
     _require_team_access(request, team)
     emp = _employee_in_company(team.company, payload.employee_id)
     valid_from = _parse_date("valid_from", payload.valid_from)
+
+    # Future-dated assignments aren't honoured by the selectors yet
+    # (they filter on valid_to only). Reject for now; supporting future
+    # starts is a follow-up (see docs/ISSUES.html).
+    if valid_from > timezone.localdate():
+        raise FieldError("valid_from", "Future start dates aren't supported yet.")
 
     if EmployeeTeam.objects.filter(
         employee=emp, team=team, valid_to__isnull=True
@@ -318,7 +308,7 @@ def update_member_role(
         link = EmployeeTeam.objects.select_related("employee").get(
             team=team, employee_id=employee_id, valid_to__isnull=True
         )
-    except EmployeeTeam.DoesNotExist, ValueError:
+    except EmployeeTeam.DoesNotExist, ValueError, DjangoValidationError:
         raise HttpError(404, "That employee isn't on this team.")
 
     if payload.role_id is None:
@@ -342,15 +332,22 @@ def update_member_role(
     response={204: None},
 )
 def unassign_member(request, team_id: str, employee_id: str):
+    """Close the assignment instead of deleting it (history preservation).
+
+    Sets valid_to=today and clears is_default. The EmployeeTeam row stays
+    for the record; the schedule sees no active assignment.
+    """
     team = _team_in_company(request, team_id)
     _require_team_access(request, team)
     try:
         link = EmployeeTeam.objects.get(
             team=team, employee_id=employee_id, valid_to__isnull=True
         )
-    except EmployeeTeam.DoesNotExist, ValueError:
+    except EmployeeTeam.DoesNotExist, ValueError, DjangoValidationError:
         raise HttpError(404, "That employee isn't on this team.")
-    link.delete()
+    link.valid_to = timezone.localdate()
+    link.is_default = False
+    link.save(update_fields=["valid_to", "is_default"])
     return 204, None
 
 
@@ -377,12 +374,10 @@ def list_admins(request, team_id: str):
 )
 def grant_admin(request, team_id: str, payload: GrantAdminBody):
     team = _team_in_company(request, team_id)
-    # Company admin only — no _require_team_access; HasPerm already
-    # enforced company admin.
 
     try:
         user = User.objects.get(pk=payload.user_id)
-    except User.DoesNotExist, ValueError:
+    except User.DoesNotExist, ValueError, DjangoValidationError:
         raise FieldError("user_id", "Choose a person.")
 
     if not CompanyMembership.objects.filter(
@@ -403,11 +398,10 @@ def grant_admin(request, team_id: str, payload: GrantAdminBody):
                 role="admin",
                 valid_from=timezone.localdate(),
             )
+            grant_team_admin_perms(user)
     except IntegrityError:
         raise FieldError("user_id", "Already an admin of this team.")
 
-    # Response shape: prefer Employee name/email for consistency with
-    # the list endpoint.
     emp = Employee.objects.filter(company=team.company, user=user).first()
     if emp:
         name = f"{emp.first_name} {emp.last_name}".strip()
@@ -424,15 +418,26 @@ def grant_admin(request, team_id: str, payload: GrantAdminBody):
     response={204: None},
 )
 def revoke_admin(request, team_id: str, user_id: str):
+    """Close the admin tenure instead of deleting it (history preservation).
+
+    Sets valid_to=today. Revokes team-admin perms if the user isn't
+    still admin of any team or any company.
+    """
     team = _team_in_company(request, team_id)
-    # Company admin only.
     try:
-        membership = TeamMembership.objects.get(
+        membership = TeamMembership.objects.select_related("user").get(
             team=team, user_id=user_id, role="admin", valid_to__isnull=True
         )
-    except TeamMembership.DoesNotExist, ValueError:
+    except (
+        TeamMembership.DoesNotExist,
+        ValueError,
+        DjangoValidationError,
+    ):
         raise HttpError(404, "That person isn't an admin of this team.")
-    membership.delete()
+    with transaction.atomic():
+        membership.valid_to = timezone.localdate()
+        membership.save(update_fields=["valid_to"])
+        revoke_team_admin_perms(membership.user)
     return 204, None
 
 
@@ -472,7 +477,6 @@ def create_role(request, team_id: str, payload: TeamRoleCreate):
             )
     except IntegrityError:
         raise FieldError("name", "This team already has a role with that name.")
-    # Position in sorted list
     position = sum(
         1
         for r in team.team_roles.all()
@@ -495,10 +499,9 @@ def update_role(request, team_id: str, role_id: str, payload: TeamRoleUpdate):
     _require_team_access(request, team)
     try:
         role = TeamRole.objects.get(pk=role_id, team=team)
-    except TeamRole.DoesNotExist, ValueError:
+    except TeamRole.DoesNotExist, ValueError, DjangoValidationError:
         raise HttpError(404, "Role not found.")
 
-    # Rename (optional)
     if payload.name is not None:
         name = _clean_role_name(payload.name)
         if (
@@ -510,22 +513,16 @@ def update_role(request, team_id: str, role_id: str, payload: TeamRoleUpdate):
         role.name = name
         role.save(update_fields=["name"])
 
-    # Move (optional): interpret position as target index in sorted list.
     if payload.position is not None:
         sorted_roles = list(team.team_roles.order_by("display_order", "name"))
-        # Remove role from current position
         sorted_roles = [r for r in sorted_roles if r.pk != role.pk]
-        # Clamp target index
         target = max(0, min(payload.position, len(sorted_roles)))
-        # Re-insert
         sorted_roles.insert(target, role)
-        # Renumber all
         with transaction.atomic():
             for i, r in enumerate(sorted_roles):
                 r.display_order = (i + 1) * 10
                 r.save(update_fields=["display_order"])
 
-    # Compute final position
     sorted_roles = list(team.team_roles.order_by("display_order", "name"))
     position = next(i for i, r in enumerate(sorted_roles) if r.pk == role.pk)
     return {
@@ -545,7 +542,7 @@ def delete_role(request, team_id: str, role_id: str):
     _require_team_access(request, team)
     try:
         role = TeamRole.objects.get(pk=role_id, team=team)
-    except TeamRole.DoesNotExist, ValueError:
+    except TeamRole.DoesNotExist, ValueError, DjangoValidationError:
         raise HttpError(404, "Role not found.")
 
     in_use = EmployeeTeam.objects.filter(role=role, valid_to__isnull=True).count()

@@ -10,8 +10,14 @@ defineProps<{
 </script>
 
 <template>
-  <div class="mx-auto flex max-w-6xl gap-10 px-4 py-6">
-    <aside class="w-56 shrink-0">
+  <!--
+    Mobile: stacked (nav on top, content below). Desktop (lg+): side
+    sidebar with a 224px fixed column, matching the original layout.
+    Below lg, a 224px sidebar plus 40px gap consumes nearly all of the
+    narrow viewport before the form gets any space.
+  -->
+  <div class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 lg:flex-row lg:gap-10">
+    <aside class="lg:w-56 lg:shrink-0">
       <h1 class="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         Settings
       </h1>
@@ -30,7 +36,7 @@ defineProps<{
              employees, deactivation, and welcome emails. Plain anchor = full page load. -->
         <a
           href="/schedule/settings/"
-          class="mt-4 border-t px-3 pt-4 text-sm text-muted-foreground hover:bg-accent"
+          class="rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent lg:mt-4 lg:border-t lg:pt-4"
         >
           Legacy settings
         </a>

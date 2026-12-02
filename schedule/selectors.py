@@ -678,11 +678,11 @@ def company_members_for_list(company):
 # ---------------------------------------------------------------------------
 
 
-def _team_row(team, member_count: int | None = None) -> dict:
+def _team_row(company, team, member_count: int | None = None) -> dict:
     """Team → Settings list/detail row.
 
-    member_count: active EmployeeTeam assignments only. Caller may
-    pre-annotate the queryset; otherwise this does a COUNT per team.
+    `company` first to match AGENTS.md selector convention. Not used in
+    the body (team is already company-scoped) — kept for consistency.
     """
     if member_count is None:
         member_count = team.employee_links.filter(valid_to__isnull=True).count()
@@ -723,14 +723,14 @@ def team_list_for_user(company, viewer) -> list[dict]:
             filter=Q(employee_links__valid_to__isnull=True),
         )
     ).order_by("name")
-    return [_team_row(t, t._member_count) for t in qs]
+    return [_team_row(company, t, t._member_count) for t in qs]
 
 
-def team_members_rows(team) -> list[dict]:
+def team_members_rows(company, team) -> list[dict]:
     """Active EmployeeTeam assignments for one team.
 
-    Sorted by employee last_name, first_name. Returns the fixture's
-    TeamMember shape: no role_name (frontend joins against roles list).
+    `company` first per AGENTS.md selector convention; team is already
+    company-scoped but the signature pins the tenant boundary.
     """
     links = (
         team.employee_links.filter(valid_to__isnull=True)
@@ -749,13 +749,7 @@ def team_members_rows(team) -> list[dict]:
     ]
 
 
-def team_admins_rows(team) -> list[dict]:
-    """Active TeamMembership admins for one team.
-
-    Name/email prefer the linked Employee at the team's company (Employee
-    is source of truth for name/email); fall back to User for admins who
-    aren't on the schedule.
-    """
+def team_admins_rows(company, team) -> list[dict]:
     memberships = list(
         team.memberships.filter(role="admin", valid_to__isnull=True)
         .select_related("user")
@@ -764,9 +758,9 @@ def team_admins_rows(team) -> list[dict]:
     user_ids = [m.user_id for m in memberships]
     employees_by_user = {
         e.user_id: e
-        for e in Employee.objects.filter(
-            company=team.company_id, user_id__in=user_ids
-        ).only("user_id", "first_name", "last_name", "email")
+        for e in Employee.objects.filter(company=company, user_id__in=user_ids).only(
+            "user_id", "first_name", "last_name", "email"
+        )
     }
     rows = []
     for m in memberships:
@@ -781,10 +775,7 @@ def team_admins_rows(team) -> list[dict]:
     return rows
 
 
-def team_roles_rows(team) -> list[dict]:
-    """Sorted TeamRole list for one team. `position` is 0-based index in
-    the sorted list — the wire format the frontend uses for drag-reorder.
-    """
+def team_roles_rows(company, team) -> list[dict]:
     roles = list(team.team_roles.order_by("display_order", "name"))
     return [
         {"id": str(r.id), "name": r.name, "position": i} for i, r in enumerate(roles)

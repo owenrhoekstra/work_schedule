@@ -126,7 +126,7 @@ class EmployeeTeamIntegrityTests(TestCase):
                 employee=self.employee,
                 team=self.team_b,
                 role=self.role_a,  # role belongs to team_a
-                valid_from=date.today(),
+                valid_from=timezone.localdate(),
             )
         self.assertIn("role", ctx.exception.message_dict)
 
@@ -135,7 +135,7 @@ class EmployeeTeamIntegrityTests(TestCase):
             employee=self.employee,
             team=self.team_a,
             role=self.role_a,
-            valid_from=date.today(),
+            valid_from=timezone.localdate(),
         )
         self.assertEqual(et.role, self.role_a)
 
@@ -144,7 +144,7 @@ class EmployeeTeamIntegrityTests(TestCase):
             employee=self.employee,
             team=self.team_b,
             role=None,
-            valid_from=date.today(),
+            valid_from=timezone.localdate(),
         )
         self.assertIsNone(et.role)
 
@@ -155,6 +155,6 @@ class EmployeeTeamIntegrityTests(TestCase):
             EmployeeTeam.objects.create(
                 employee=self.employee,
                 team=other_team,
-                valid_from=date.today(),
+                valid_from=timezone.localdate(),
             )
         self.assertIn("team", ctx.exception.message_dict)

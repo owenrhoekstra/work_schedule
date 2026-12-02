@@ -335,3 +335,9 @@ class MeUpdateTests(TestCase):
         other_emp.refresh_from_db()
         self.assertEqual(other_emp.first_name, "Ada")
         self.assertEqual(other_emp.last_name, "Lovelace")
+
+    def test_patch_150_char_name_is_field_error(self):
+        login_as(self.client, self.user, self.company)
+        res = self._patch({"first_name": "x" * 150, "last_name": "Lovelace"})
+        self.assertEqual(res.status_code, 422)
+        self.assertEqual(res.json()["detail"][0]["loc"][-1], "first_name")

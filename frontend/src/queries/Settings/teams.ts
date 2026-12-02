@@ -95,18 +95,36 @@ export function useDeleteTeam() {
   });
 }
 
+/**
+ * Shared invalidation for team-scoped mutations.
+ *
+ * `memberList` — the mutation changes who's on the team, so the team
+ * roster, the count in ["teams"], the employee list (team_name and
+ * role_name columns reflect the assignment), and the schedule
+ * (["week"] shows the employee on team-scoped views) all change.
+ *
+ * `employeeRole` — the mutation changes an employee's TeamRole but
+ * not team membership; still need ["employees"] (role_name column)
+ * and ["week"] (schedule subtext).
+ *
+ * Team-admin CRUD (grant/revoke) and role list CRUD don't need either
+ * flag — the team detail query alone is enough.
+ */
 function useTeamMutation<V, R>(
   teamId: MaybeRefOrGetter<string>,
   fn: (id: string, v: V) => Promise<R>,
-  opts: { counts?: boolean } = {},
+  opts: { memberList?: boolean; employeeRole?: boolean } = {},
 ) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: V) => fn(toValue(teamId), v),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["team", toValue(teamId)] });
-      if (opts.counts) {
+      if (opts.memberList) {
         void qc.invalidateQueries({ queryKey: ["teams"] });
+      }
+      if (opts.memberList || opts.employeeRole) {
+        void qc.invalidateQueries({ queryKey: ["employees"] });
         void qc.invalidateQueries({ queryKey: ["week"] });
       }
     },
@@ -123,7 +141,7 @@ export const useAssignMember = (id: Id) =>
         method: "POST",
         body,
       }),
-    { counts: true },
+    { memberList: true },
   );
 
 export const useUnassignMember = (id: Id) =>
@@ -133,15 +151,18 @@ export const useUnassignMember = (id: Id) =>
       request<void>(`/teams/${tid}/employees/${employeeId}/`, {
         method: "DELETE",
       }),
-    { counts: true },
+    { memberList: true },
   );
 
 export const useUpdateMemberRole = (id: Id) =>
-  useTeamMutation<UpdateMemberRole, TeamMember>(id, (tid, body) =>
-    request<TeamMember>(`/teams/${tid}/employees/${body.employee_id}/`, {
-      method: "PATCH",
-      body: { role_id: body.role_id },
-    }),
+  useTeamMutation<UpdateMemberRole, TeamMember>(
+    id,
+    (tid, body) =>
+      request<TeamMember>(`/teams/${tid}/employees/${body.employee_id}/`, {
+        method: "PATCH",
+        body: { role_id: body.role_id },
+      }),
+    { employeeRole: true },
   );
 
 export const useGrantAdmin = (id: Id) =>

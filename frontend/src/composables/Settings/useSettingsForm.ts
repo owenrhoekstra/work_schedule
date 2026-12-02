@@ -16,24 +16,30 @@ export function useSettingsForm<S extends object, K extends keyof S & string>(op
   const { source, fields, save } = opts;
 
   const values = reactive({} as Record<string, unknown>) as unknown as Pick<S, K>;
+  // Baseline = the last server snapshot we synced from. Dirty compares
+  // against this, not against source.value, so a background refetch
+  // updating source doesn't make a clean form look dirty (which would
+  // suppress the reset() that would pick up the new server value).
+  const baseline = ref<S | null>(null);
   const { formError, fieldErrors, clearAll, setFieldError, focusField } = useFormErrors<K>(fields);
   const saving = ref(false);
   const saved = ref(false);
 
   const isDirty = computed(
-    () => !!source.value && fields.some((f) => values[f] !== (source.value as S)[f]),
+    () => !!baseline.value && fields.some((f) => values[f] !== (baseline.value as S)[f]),
   );
 
   function reset() {
     const src = source.value;
     if (!src) return;
     for (const f of fields) values[f] = src[f];
+    baseline.value = { ...src };
     clearAll();
     saved.value = false;
   }
 
-  // Sync from the server, but never clobber edits in progress. The first
-  // load always syncs (values starts empty, so it reads as "dirty").
+  // Sync from the server, but never clobber edits in progress. The
+  // first load always syncs (baseline starts null).
   let initialised = false;
   watch(
     source,
