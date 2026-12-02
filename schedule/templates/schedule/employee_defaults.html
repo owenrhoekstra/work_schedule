@@ -7,7 +7,7 @@
                 {{ employee }}
             </h1>
             <p class="text-sm text-gray-500">
-                {{ employee.role }} · Started {{ employee.start_date|date:"F j, Y" }}
+                {% if default_team_name %}{{ default_team_name }}{% if default_role_name %} — {{ default_role_name }}{% endif %} · {% endif %}Started {{ employee.start_date|date:"F j, Y" }}
                 {% if is_company_admin and last_day %}
                 ·
                 <span class="text-brand-coral font-medium"
@@ -41,10 +41,14 @@
             </h2>
             <div class="flex-1 flex flex-col justify-center">
                 <div class="space-y-2 text-sm">
+                    {% if default_team_name %}
                     <div>
-                        <span class="font-medium text-brand-indigo">Role</span>
-                        <span class="text-gray-600 ml-2">{{ employee.role }}</span>
+                        <span class="font-medium text-brand-indigo">Team</span>
+                        <span class="text-gray-600 ml-2">
+                            {{ default_team_name }}{% if default_role_name %} — {{ default_role_name }}{% endif %}
+                        </span>
                     </div>
+                    {% endif %}
                     <div>
                         <span class="font-medium text-brand-indigo">Email</span>
                         <span class="text-gray-600 ml-2 break-all"

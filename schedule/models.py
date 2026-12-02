@@ -363,9 +363,6 @@ class EmployeeTeam(models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
-        # Defense-in-depth for callers that skip full_clean() (Ninja
-        # endpoints, shell scripts). Admin forms get clean() via
-        # ModelForm; this catches the rest.
         if self.role_id and self.role.team_id != self.team_id:
             raise ValidationError(
                 {"role": "Role must belong to the same team as this assignment."}

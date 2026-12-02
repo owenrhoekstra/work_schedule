@@ -728,6 +728,10 @@ def _employee_page_context(request, employee):
             }
         )
 
+    from .selectors import _default_team_assignment
+
+    default_team = _default_team_assignment(employee)
+
     return {
         "employee": employee,
         **current_pattern_context(employee.company, employee),
@@ -740,6 +744,10 @@ def _employee_page_context(request, employee):
             request.is_company_admin and request.user.has_perm("schedule.delete_shift")
         ),
         "last_day": employee.last_day,
+        "default_team_name": default_team.team.name if default_team else None,
+        "default_role_name": (
+            default_team.role.name if default_team and default_team.role else None
+        ),
         # Needed by _deactivate.html's data-today prefill.
         "today": timezone.localdate(),
     }
