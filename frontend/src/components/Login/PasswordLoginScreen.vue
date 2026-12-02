@@ -1,11 +1,11 @@
 <!-- components/Login/PasswordLoginScreen.vue -->
 <script setup lang="ts">
+import BackToOptionsButton from "@/components/Login/BackToOptionsButton.vue";
+import FormErrorAlert from "@/components/Login/FormErrorAlert.vue";
+import PasswordField from "@/components/Login/PasswordField.vue";
+import SubmitButton from "@/components/Login/SubmitButton.vue";
 import { Input } from "@/components/ui/input";
 import { usePasswordLogin } from "@/composables/Login/usePasswordLogin";
-import BackToOptionsButton from "./BackToOptionsButton.vue";
-import FormErrorAlert from "./FormErrorAlert.vue";
-import PasswordField from "./PasswordField.vue";
-import SubmitButton from "./SubmitButton.vue";
 
 const emit = defineEmits<{ back: [] }>();
 const { username, password, submitting, formError, submit } = usePasswordLogin();

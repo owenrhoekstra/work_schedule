@@ -2,25 +2,28 @@ import { createRouter, createWebHistory } from "vue-router";
 import { ApiError } from "@/composables/useApi";
 import { queryClient } from "@/lib/queryClient";
 import { type CurrentUser, meQueryOptions } from "@/queries/me";
+import { landing, sections } from "@/components/Settings/sections";
 import Schedule from "@/views/Schedule.vue";
+import Settings from "@/views/Settings.vue";
 
-// The app router owns /schedule/*. Login (a separate router at
-// /accounts/login/) is a different shell with no guard; it never
-// reaches this module. main.ts dispatches on pathname.
 export function createAppRouter() {
   const router = createRouter({
-    history: createWebHistory("/schedule/"),
+    history: createWebHistory("/"),
     routes: [
+      { path: "/", redirect: { name: "schedule" } },
       {
-        path: "/",
+        path: "/schedule/",
         name: "schedule",
         component: Schedule,
         meta: { title: "Schedule" },
       },
       {
-        path: "/:pathMatch(.*)*",
-        redirect: { name: "schedule" },
+        path: "/settings/:section?/:id?",
+        name: "settings",
+        component: Settings,
+        meta: { title: "Settings" },
       },
+      { path: "/:pathMatch(.*)*", redirect: { name: "schedule" } },
     ],
   });
 
@@ -40,7 +43,7 @@ export function createAppRouter() {
   // Scope-gating beyond this (which scopes the user can view) lives
   // server-side. The SPA trusts available_scopes from /me/ and lets
   // the /week/ endpoint 403 on any mismatch — a single source of truth.
-  router.beforeEach(async () => {
+  router.beforeEach(async (to) => {
     try {
       await queryClient.ensureQueryData(meQueryOptions());
     } catch (error) {
@@ -62,6 +65,15 @@ export function createAppRouter() {
       return false;
     }
 
+    if (to.name === "settings") {
+      const section = sections.find((s) => s.key === to.params.section);
+      if (!section || !section.allowed(me)) {
+        const key = landing(me);
+        return key
+          ? { name: "settings", params: { section: key }, replace: true }
+          : { name: "schedule", replace: true };
+      }
+    }
     return true;
   });
 

@@ -28,7 +28,7 @@ vi.mock("@/composables/useApi", () => ({
   configureApi: vi.fn(),
 }));
 
-import PasswordLoginScreen from "../PasswordLoginScreen.vue";
+import PasswordLoginScreen from "@/components/Login/PasswordLoginScreen.vue";
 
 describe("PasswordLoginScreen", () => {
   beforeEach(() => {

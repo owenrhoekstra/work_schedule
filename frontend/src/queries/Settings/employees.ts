@@ -1,0 +1,33 @@
+import { queryOptions, useMutation, useQueryClient } from "@tanstack/vue-query";
+import { request } from "@/composables/useApi";
+import type { Employee, EmployeeCreate, EmployeeStatus } from "@/types/Settings/employee";
+
+export const employeeKeys = {
+  list: (companyId: string, status: EmployeeStatus) => ["employees", companyId, status] as const,
+};
+
+// Status is a server-side filter; search and sort happen in the browser.
+// Company is in the cache key because the response is tenant-scoped —
+// switching companies must fetch fresh, not reuse the previous
+// company's roster.
+export function employeesQueryOptions(companyId: string | null, status: EmployeeStatus) {
+  return queryOptions({
+    queryKey: employeeKeys.list(companyId ?? "", status),
+    queryFn: () => request<Employee[]>(`/employees/?status=${status}`),
+    enabled: !!companyId,
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateEmployee() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: EmployeeCreate) =>
+      request<Employee>("/employees/", { method: "POST", body }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["employees"] }),
+        qc.invalidateQueries({ queryKey: ["employee-options"] }),
+      ]),
+  });
+}

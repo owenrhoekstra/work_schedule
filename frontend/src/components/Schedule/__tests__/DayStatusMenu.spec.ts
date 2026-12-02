@@ -2,7 +2,7 @@
 import { mount } from "@vue/test-utils";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
-import DayStatusMenu from "../DayStatusMenu.vue";
+import DayStatusMenu from "@/components/Schedule/DayStatusMenu.vue";
 
 const mutate = vi.fn();
 vi.mock("@/queries/Schedule/overrides", () => ({

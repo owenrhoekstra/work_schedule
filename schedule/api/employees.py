@@ -27,7 +27,7 @@ def _get_employee(request, company, employee_id):
     try:
         return (
             employees_visible_to(company, request.user)
-            .select_related("role")
+            .select_related("title")
             .get(pk=employee_id)
         )
     except Employee.DoesNotExist:

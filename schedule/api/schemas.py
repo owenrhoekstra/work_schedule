@@ -166,3 +166,112 @@ class FlagIn(Schema):
 
 class WelcomeOut(Schema):
     sent: bool
+
+
+class TitleSchema(Schema):
+    id: str
+    name: str
+
+
+class TitleCreate(Schema):
+    name: str
+
+
+class TitleUpdate(Schema):
+    name: str
+
+
+class EmployeeSchema(Schema):
+    id: str
+    first_name: str
+    last_name: str
+    title: str | None
+    email: str
+    team_name: str | None
+    role_name: str | None
+    start_date: str
+    last_day: str | None
+    is_active: bool
+
+
+class EmployeeCreate(Schema):
+    first_name: str
+    last_name: str
+    email: str
+    start_date: str
+    title_id: str | None = None
+
+
+class EmployeeOptionSchema(Schema):
+    id: str
+    name: str
+
+
+class CompanyMemberSchema(Schema):
+    user_id: str
+    name: str
+    email: str
+    status: str  # "pending" | "active"
+    role: str  # "admin" | "member"
+    employee_id: str | None
+    requested_at: str | None
+
+
+class TeamSchema(Schema):
+    id: str
+    name: str
+    allow_member_view_all: bool
+    member_count: int
+
+
+class TeamCreate(Schema):
+    name: str
+    allow_member_view_all: bool = False
+
+
+class TeamUpdate(Schema):
+    name: str
+    allow_member_view_all: bool
+
+
+class TeamMemberSchema(Schema):
+    employee_id: str
+    name: str
+    is_default: bool
+    role_id: str | None
+    valid_from: str
+
+
+class AssignMember(Schema):
+    employee_id: str
+    is_default: bool = False
+    valid_from: str
+
+
+class UpdateMemberRole(Schema):
+    role_id: str | None = None
+
+
+class TeamAdminSchema(Schema):
+    user_id: str
+    name: str
+    email: str
+
+
+class GrantAdminBody(Schema):
+    user_id: str
+
+
+class TeamRoleSchema(Schema):
+    id: str
+    name: str
+    position: int
+
+
+class TeamRoleCreate(Schema):
+    name: str
+
+
+class TeamRoleUpdate(Schema):
+    name: str | None = None
+    position: int | None = None

@@ -1,6 +1,6 @@
 """Tests for GET /api/v1/schedule/week/."""
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -48,7 +48,7 @@ class WeekEndpointTests(TestCase):
             with_pattern=True,
             email="admin@x.com",
         )
-        self.today = date.today()
+        self.today = timezone.localdate()
 
     # ---- Auth ----------------------------------------------------------
 

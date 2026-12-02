@@ -83,6 +83,7 @@ const messageFrom = (data: unknown, fallback: string) => {
     const d = data as Record<string, unknown>;
     if (typeof d.message === "string") return d.message;
     if (typeof d.error === "string") return d.error;
+    if (typeof d.detail === "string") return d.detail; // Ninja's HttpError body
   }
   return typeof data === "string" && data ? data : fallback;
 };

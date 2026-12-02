@@ -10,10 +10,11 @@ different branches (e.g. shift_changed has override, default, and
 cycle-change variants).
 """
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.utils import timezone
 
 from accounts.emails import send_email
 
@@ -223,7 +224,7 @@ class Command(BaseCommand):
                 "A note about your schedule",
                 {
                     "employee_name": "Owen",
-                    "last_day": date.today() + timedelta(days=14),
+                    "last_day": timezone.localdate() + timedelta(days=14),
                     "reason": (
                         "Thank you for your work — we'll be in touch about next steps."
                     ),

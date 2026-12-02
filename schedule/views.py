@@ -502,6 +502,15 @@ def home(request):
 @login_required
 @permission_required("schedule.view_shift", raise_exception=True)
 def schedule_spa(request):
+    return _render_spa(request)
+
+
+@login_required
+def app_spa(request):
+    return _render_spa(request)
+
+
+def _render_spa(request):
     """Vue shell for the schedule.
 
     Serves the SPA mount point; the SPA fetches everything else from
@@ -719,6 +728,10 @@ def _employee_page_context(request, employee):
             }
         )
 
+    from .selectors import _default_team_assignment
+
+    default_team = _default_team_assignment(employee)
+
     return {
         "employee": employee,
         **current_pattern_context(employee.company, employee),
@@ -731,6 +744,10 @@ def _employee_page_context(request, employee):
             request.is_company_admin and request.user.has_perm("schedule.delete_shift")
         ),
         "last_day": employee.last_day,
+        "default_team_name": default_team.team.name if default_team else None,
+        "default_role_name": (
+            default_team.role.name if default_team and default_team.role else None
+        ),
         # Needed by _deactivate.html's data-today prefill.
         "today": timezone.localdate(),
     }
@@ -2191,7 +2208,7 @@ def settings_deactivate_employee(request, pk):
             )
             return redirect(fallback)
     else:
-        last_day = date.today()
+        last_day = timezone.localdate()
 
     today = timezone.localdate()
     is_immediate = last_day < today
@@ -2317,7 +2334,7 @@ def settings_reactivate_employee(request, pk):
             messages.error(request, "Please pick a valid date.")
             return redirect("settings_home")
     else:
-        effective = date.today()
+        effective = timezone.localdate()
 
     with transaction.atomic():
         EmploymentPeriod.objects.create(

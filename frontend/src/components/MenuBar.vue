@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PhCalendarDots, PhGear, PhLockKey, PhSignOut, PhUser } from "@phosphor-icons/vue";
+import { PhCalendarDots, PhGear, PhLockKey, PhSignOut } from "@phosphor-icons/vue";
 import { useQuery } from "@tanstack/vue-query";
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
@@ -11,12 +11,6 @@ const { data: me, isPending } = useQuery(meQueryOptions());
 
 const fullName = computed(() =>
   me.value ? `${me.value.first_name} ${me.value.last_name}`.trim() : "",
-);
-
-const isCompanyAdmin = computed(
-  () =>
-    me.value?.is_company_admin.find((a) => a.company_id === me.value?.current_company_id)?.status ??
-    false,
 );
 
 const isPlatformAdmin = computed(() => me.value?.is_platform_admin ?? false);
@@ -73,23 +67,13 @@ const csrfToken = (() => {
         </div>
 
         <nav aria-label="Account" class="flex items-center gap-4">
+          <!-- Everyone gets Settings: the guard lands each person on the
+               first section they can use (Profile for plain members). -->
           <Button as-child variant="outline" :class="[highlightHover, touchTarget]">
-            <a href="/accounts/profile/">
-              <PhUser :class="iconSize" aria-hidden="true" />
-              <span class="sr-only sm:not-sr-only">Profile</span>
-            </a>
-          </Button>
-
-          <Button
-            v-if="isCompanyAdmin"
-            as-child
-            variant="outline"
-            :class="[highlightHover, touchTarget]"
-          >
-            <a href="/schedule/settings/">
+            <RouterLink :to="{ name: 'settings' }">
               <PhGear :class="iconSize" aria-hidden="true" />
               <span class="sr-only sm:not-sr-only">Settings</span>
-            </a>
+            </RouterLink>
           </Button>
 
           <Button

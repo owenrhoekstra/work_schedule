@@ -12,6 +12,7 @@ from uuid import UUID
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth import login as django_login
+from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import resolve_url
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -19,12 +20,15 @@ from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 from ninja import Router
 
+from schedule.models import Employee
 from work_schedule.api.auth import session_auth
 from work_schedule.auth import is_company_admin, is_team_admin
 
 from .schemas import (
     CompaniesResponse,
     MeResponse,
+    MeUpdate,
+    ProfileOut,
     SelectCompanyRequest,
     SelectCompanyResponse,
     SelectTeamRequest,
@@ -56,7 +60,7 @@ def login_view(request):
     """
     try:
         payload = json.loads(request.body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except json.JSONDecodeError, UnicodeDecodeError:
         return JsonResponse({"ok": False, "error": "Malformed request."}, status=400)
 
     if not isinstance(payload, dict):
@@ -187,7 +191,7 @@ def select_team(request, payload: SelectTeamRequest):
 
     try:
         team_uuid = UUID(payload.team_id)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return {"ok": False, "error": "Invalid team ID."}
 
     if team_uuid not in viewable_team_ids(company, request.user):
@@ -237,6 +241,7 @@ def me(request):
         "id": str(request.user.id),
         "first_name": first_name,
         "last_name": request.user.last_name,
+        "email": request.user.email or "",
         "is_platform_admin": is_platform_admin(request.user),
         "is_company_admin": [
             {
@@ -279,4 +284,49 @@ def me(request):
             if request.company
             else []
         ),
+    }
+
+
+@me_router.patch("/", auth=session_auth, response=ProfileOut)
+def update_me(request, payload: MeUpdate):
+    """Update the current user's name. Email is read-only here.
+
+    Writes User.first_name/last_name (identity — MenuBar greeting,
+    future notifications) AND the current-company Employee.first_name/
+    last_name (per-company display — schedule, print, drawer) in one
+    transaction. Mirrors accounts.forms.ProfileForm.save().
+
+    Scoped to request.company: a User employed at multiple companies
+    gets only the current tenant's Employee updated. Other companies'
+    Employee rows keep their previous names.
+    """
+    from schedule.errors import FieldError
+
+    first = (payload.first_name or "").strip()
+    last = (payload.last_name or "").strip()
+    if not first:
+        raise FieldError("first_name", "First name is required.")
+    if not last:
+        raise FieldError("last_name", "Last name is required.")
+    if len(first) > 100:
+        raise FieldError("first_name", "First name must be 100 characters or fewer.")
+    if len(last) > 100:
+        raise FieldError("last_name", "Last name must be 100 characters or fewer.")
+
+    user = request.user
+    with transaction.atomic():
+        user.first_name = first
+        user.last_name = last
+        user.save(update_fields=["first_name", "last_name"])
+
+        emp = Employee.objects.filter(user=user, company=request.company).first()
+        if emp is not None:
+            emp.first_name = first
+            emp.last_name = last
+            emp.save(update_fields=["first_name", "last_name"])
+
+    return {
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "email": user.email or "",
     }

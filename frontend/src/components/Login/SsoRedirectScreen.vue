@@ -2,9 +2,9 @@
 <script setup lang="ts">
 import { PhSpinner, PhWarningCircle } from "@phosphor-icons/vue";
 import { onMounted } from "vue";
+import BackToOptionsButton from "@/components/Login/BackToOptionsButton.vue";
 import { Button } from "@/components/ui/button";
 import { useSsoLogin } from "@/composables/Login/useSsoLogin";
-import BackToOptionsButton from "./BackToOptionsButton.vue";
 
 const emit = defineEmits<{ back: [] }>();
 const { status, error, start } = useSsoLogin();

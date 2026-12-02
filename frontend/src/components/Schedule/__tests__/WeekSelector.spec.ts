@@ -1,8 +1,8 @@
 // WeekSelector.test.ts
 import { mount } from "@vue/test-utils";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import WeekSelector from "@/components/Schedule/WeekSelector.vue";
 import type { WeekRef } from "@/types/Schedule/week.ts";
-import WeekSelector from "../WeekSelector.vue";
 
 // Week of Mon 2026-11-23
 const week = { start: "2026-11-23", title: "Nov 23 – 29" } as WeekRef;

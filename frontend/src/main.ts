@@ -43,7 +43,7 @@ void (async () => {
 // (e.g. /accounts/login/foo) matches the login shell's base list.
 function isLoginPath(pathname: string): boolean {
   if (import.meta.env.DEV) {
-    return !pathname.startsWith("/schedule");
+    return !(pathname.startsWith("/schedule") || pathname.startsWith("/settings"));
   }
   return pathname.startsWith("/accounts/login/") || pathname.startsWith("/accounts/login-vue/");
 }

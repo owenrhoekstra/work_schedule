@@ -20,6 +20,7 @@ from .models import (
     Employee,
     EmployeeTeam,
     ShiftOverride,
+    Team,
     TeamMembership,
 )
 from .scheduling import (
@@ -369,6 +370,81 @@ def _default_team_assignment(employee):
     return max(active, key=lambda tl: tl.valid_from)
 
 
+def _employee_list_row(employee):
+    """Employee → Settings → Employees list dict.
+
+    `title` is the label (e.g. "Dr."), not the id. `team_name` /
+    `role_name` are the default team assignment; null for unassigned
+    employees.
+    """
+    default_team = _default_team_assignment(employee)
+    return {
+        "id": str(employee.id),
+        "first_name": employee.first_name,
+        "last_name": employee.last_name,
+        "title": employee.title.name if employee.title else None,
+        "email": employee.email,
+        "team_name": default_team.team.name if default_team else None,
+        "role_name": (
+            default_team.role.name if default_team and default_team.role else None
+        ),
+        "start_date": employee.start_date.isoformat(),
+        "last_day": employee.last_day.isoformat() if employee.last_day else None,
+        "is_active": employee.is_active,
+    }
+
+
+def employees_for_list(company, status):
+    """Active or former employees at a company, in the Settings list shape.
+
+    "Active" means last_day IS NULL or in the future. "Former" means
+    last_day in the past. This is NOT the same as Employee.is_active —
+    that flag flips false the moment a deactivation is scheduled, so a
+    future-dated deactivation is active-status but is_active=False.
+    """
+    from django.db.models import Q
+    from django.utils import timezone as _tz
+
+    today = _tz.localdate()
+    qs = Employee.objects.filter(company=company)
+    if status == "active":
+        qs = qs.filter(Q(last_day__isnull=True) | Q(last_day__gte=today))
+    elif status == "former":
+        qs = qs.filter(last_day__lt=today)
+    else:
+        raise ValueError(f"Unknown status: {status!r}")
+
+    qs = (
+        qs.select_related("title")
+        .prefetch_related("team_links__team", "team_links__role")
+        .order_by("last_name", "first_name")
+    )
+    return [_employee_list_row(e) for e in qs]
+
+
+def employees_for_options(company):
+    """Active employees at a company, shaped for the assign/grant pickers.
+
+    Only id and display name; no need to ship email, dates, team info.
+    """
+    from django.db.models import Q
+    from django.utils import timezone as _tz
+
+    today = _tz.localdate()
+    qs = (
+        Employee.objects.filter(company=company)
+        .filter(Q(last_day__isnull=True) | Q(last_day__gte=today))
+        .order_by("last_name", "first_name")
+    )
+    return [
+        {
+            "id": str(e.id),
+            "name": f"{e.first_name} {e.last_name}".strip(),
+        }
+        for e in qs
+    ]
+
+
 def _employee_week_row(employee, week_start, overrides_by_employee, day_overrides):
     week_dates = [week_start + timedelta(days=d) for d in DAYS]
     pattern = _pattern_for_week(employee, week_start)
@@ -540,3 +616,173 @@ def week_row_for(company, employee, week_start):
     return _employee_week_row(
         employee, week_start, overrides_by_employee, day_overrides
     )
+
+
+def company_members_for_list(company):
+    """All CompanyMembership rows at a company, in the Settings list shape.
+
+    Active and pending together; the UI splits them. Name/email prefer
+    the linked Employee's values (Employee is source of truth for
+    name/email); fall back to User for admin-only members.
+
+    `requested_at` is populated for pending memberships only. Uses
+    created_at.date() — the closest thing we have without a dedicated
+    field. Good enough for a "requested 2 days ago" hint; not for
+    audit.
+    """
+    from schedule.models import CompanyMembership
+
+    memberships = list(
+        CompanyMembership.objects.filter(company=company)
+        .select_related("user")
+        .order_by("status", "user__last_name", "user__first_name")
+    )
+    user_ids = [m.user_id for m in memberships]
+    employees_by_user = {
+        e.user_id: e
+        for e in Employee.objects.filter(company=company, user_id__in=user_ids).only(
+            "user_id", "id", "first_name", "last_name", "email"
+        )
+    }
+    rows = []
+    for m in memberships:
+        emp = employees_by_user.get(m.user_id)
+        if emp:
+            name = f"{emp.first_name} {emp.last_name}".strip()
+            email = emp.email
+            employee_id = str(emp.id)
+        else:
+            name = f"{m.user.first_name} {m.user.last_name}".strip() or m.user.username
+            email = m.user.email
+            employee_id = None
+        rows.append(
+            {
+                "user_id": str(m.user_id),
+                "name": name,
+                "email": email,
+                "status": m.status,
+                "role": m.role,
+                "employee_id": employee_id,
+                "requested_at": (
+                    m.created_at.date().isoformat()
+                    if m.status == CompanyMembership.STATUS_PENDING
+                    else None
+                ),
+            }
+        )
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Settings → Teams
+# ---------------------------------------------------------------------------
+
+
+def _team_row(company, team, member_count: int | None = None) -> dict:
+    """Team → Settings list/detail row.
+
+    `company` first to match AGENTS.md selector convention. Not used in
+    the body (team is already company-scoped) — kept for consistency.
+    """
+    if member_count is None:
+        member_count = team.employee_links.filter(
+            team__company=company, valid_to__isnull=True
+        ).count()
+    return {
+        "id": str(team.id),
+        "name": team.name,
+        "allow_member_view_all": team.allow_member_view_all,
+        "member_count": member_count,
+    }
+
+
+def team_list_for_user(company, viewer) -> list[dict]:
+    """Teams visible in Settings → Teams for `viewer`.
+
+    Company admins see every team in the company. Team admins see only
+    the teams they administer. Anyone else gets an empty list — the
+    frontend hides the Teams tab for non-admins, so this is a
+    defensive default, not the primary gate.
+    """
+    from django.db.models import Count, Q
+
+    from work_schedule.auth import is_company_admin
+
+    if is_company_admin(viewer, company):
+        qs = Team.objects.filter(company=company)
+    else:
+        team_ids = TeamMembership.objects.filter(
+            user=viewer,
+            role="admin",
+            valid_to__isnull=True,
+            team__company=company,
+        ).values_list("team_id", flat=True)
+        qs = Team.objects.filter(company=company, pk__in=team_ids)
+
+    qs = qs.annotate(
+        _member_count=Count(
+            "employee_links",
+            filter=Q(employee_links__valid_to__isnull=True),
+        )
+    ).order_by("name")
+    return [_team_row(company, t, t._member_count) for t in qs]
+
+
+def team_members_rows(company, team) -> list[dict]:
+    """Active EmployeeTeam assignments for one team.
+
+    `company` first per AGENTS.md selector convention; team is already
+    company-scoped but the signature pins the tenant boundary.
+    """
+    links = (
+        team.employee_links.filter(team__company=company, valid_to__isnull=True)
+        .select_related("employee")
+        .order_by("employee__last_name", "employee__first_name")
+    )
+    return [
+        {
+            "employee_id": str(link.employee_id),
+            "name": (f"{link.employee.first_name} {link.employee.last_name}".strip()),
+            "is_default": link.is_default,
+            "role_id": str(link.role_id) if link.role_id else None,
+            "valid_from": link.valid_from.isoformat(),
+        }
+        for link in links
+    ]
+
+
+def team_admins_rows(company, team) -> list[dict]:
+    memberships = list(
+        team.memberships.filter(
+            team__company=company, role="admin", valid_to__isnull=True
+        )
+        .select_related("user")
+        .order_by("user__last_name", "user__first_name")
+    )
+    user_ids = [m.user_id for m in memberships]
+    employees_by_user = {
+        e.user_id: e
+        for e in Employee.objects.filter(company=company, user_id__in=user_ids).only(
+            "user_id", "first_name", "last_name", "email"
+        )
+    }
+    rows = []
+    for m in memberships:
+        emp = employees_by_user.get(m.user_id)
+        if emp:
+            name = f"{emp.first_name} {emp.last_name}".strip()
+            email = emp.email
+        else:
+            name = f"{m.user.first_name} {m.user.last_name}".strip() or m.user.username
+            email = m.user.email
+        rows.append({"user_id": str(m.user_id), "name": name, "email": email})
+    return rows
+
+
+def team_roles_rows(company, team) -> list[dict]:
+    roles = list(
+        team.team_roles.filter(team__company=company).order_by("display_order", "name")
+    )
+    return [
+        {"id": str(r.id), "name": r.name, "position": i} for i, r in enumerate(roles)
+    ]

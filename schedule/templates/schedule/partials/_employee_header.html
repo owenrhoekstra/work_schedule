@@ -4,7 +4,7 @@
             {{ employee }}
         </h1>
         <p class="text-sm text-gray-500">
-            {{ employee.role }} · Started {{ employee.start_date|date:"F j, Y" }}
+            {% if default_team_name %}{{ default_team_name }}{% if default_role_name %} — {{ default_role_name }}{% endif %} · {% endif %}Started {{ employee.start_date|date:"F j, Y" }}
             {% if is_company_admin and last_day %}
             ·
             <span class="text-brand-coral font-medium"
