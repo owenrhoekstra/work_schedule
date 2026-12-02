@@ -685,7 +685,9 @@ def _team_row(company, team, member_count: int | None = None) -> dict:
     the body (team is already company-scoped) — kept for consistency.
     """
     if member_count is None:
-        member_count = team.employee_links.filter(valid_to__isnull=True).count()
+        member_count = team.employee_links.filter(
+            team__company=company, valid_to__isnull=True
+        ).count()
     return {
         "id": str(team.id),
         "name": team.name,
@@ -733,7 +735,7 @@ def team_members_rows(company, team) -> list[dict]:
     company-scoped but the signature pins the tenant boundary.
     """
     links = (
-        team.employee_links.filter(valid_to__isnull=True)
+        team.employee_links.filter(team__company=company, valid_to__isnull=True)
         .select_related("employee")
         .order_by("employee__last_name", "employee__first_name")
     )
@@ -751,7 +753,9 @@ def team_members_rows(company, team) -> list[dict]:
 
 def team_admins_rows(company, team) -> list[dict]:
     memberships = list(
-        team.memberships.filter(role="admin", valid_to__isnull=True)
+        team.memberships.filter(
+            team__company=company, role="admin", valid_to__isnull=True
+        )
         .select_related("user")
         .order_by("user__last_name", "user__first_name")
     )
@@ -776,7 +780,9 @@ def team_admins_rows(company, team) -> list[dict]:
 
 
 def team_roles_rows(company, team) -> list[dict]:
-    roles = list(team.team_roles.order_by("display_order", "name"))
+    roles = list(
+        team.team_roles.filter(team__company=company).order_by("display_order", "name")
+    )
     return [
         {"id": str(r.id), "name": r.name, "position": i} for i, r in enumerate(roles)
     ]
