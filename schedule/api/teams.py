@@ -170,7 +170,7 @@ def create_team(request, company_id: UUID, payload: TeamCreate):
             )
     except IntegrityError:
         raise FieldError("name", "A team with that name already exists.")
-    return 201, _team_row(team.company, team, member_count=0)
+    return 201, _team_row(request.company, team, member_count=0)
 
 
 @team_detail_router.get(
@@ -181,7 +181,7 @@ def create_team(request, company_id: UUID, payload: TeamCreate):
 def get_team(request, team_id: str):
     team = _team_in_company(request, team_id)
     _require_team_access(request, team)
-    return _team_row(team.company, team)
+    return _team_row(request.company, team)
 
 
 @team_detail_router.patch(
@@ -205,7 +205,7 @@ def update_team(request, team_id: str, payload: TeamUpdate):
         team.save(update_fields=["name", "allow_member_view_all"])
     except IntegrityError:
         raise FieldError("name", "A team with that name already exists.")
-    return _team_row(team.company, team)
+    return _team_row(request.company, team)
 
 
 @team_detail_router.delete(

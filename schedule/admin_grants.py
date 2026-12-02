@@ -40,6 +40,9 @@ TEAM_ADMIN_PERMS = (
     "view_shift",
 )
 
+# Held by ordinary members too; never revoked on demotion.
+MEMBER_BASELINE_PERMS = ("view_shift", "view_employee")
+
 
 def _all_schedule_perms() -> list[Permission]:
     return list(Permission.objects.filter(content_type__app_label="schedule"))
@@ -54,6 +57,23 @@ def _team_perms() -> list[Permission]:
     )
 
 
+def _admin_only_schedule_perms() -> list[Permission]:
+    return list(
+        Permission.objects.filter(content_type__app_label="schedule").exclude(
+            codename__in=MEMBER_BASELINE_PERMS
+        )
+    )
+
+
+def _admin_only_team_perms() -> list[Permission]:
+    return list(
+        Permission.objects.filter(
+            content_type__app_label="schedule",
+            codename__in=TEAM_ADMIN_PERMS,
+        ).exclude(codename__in=MEMBER_BASELINE_PERMS)
+    )
+
+
 def grant_company_admin_perms(user) -> None:
     """Grant all schedule.* permissions. Called on company admin promotion."""
     user.user_permissions.add(*_all_schedule_perms())
@@ -65,7 +85,7 @@ def revoke_company_admin_perms(user) -> None:
     if they still administer any team."""
     if user.company_memberships.filter(role="admin", status="active").exists():
         return
-    user.user_permissions.remove(*_all_schedule_perms())
+    user.user_permissions.remove(*_admin_only_schedule_perms())
     if user.team_memberships.filter(role="admin", valid_to__isnull=True).exists():
         user.user_permissions.add(*_team_perms())
 
@@ -82,4 +102,4 @@ def revoke_team_admin_perms(user) -> None:
         return
     if user.team_memberships.filter(role="admin", valid_to__isnull=True).exists():
         return
-    user.user_permissions.remove(*_team_perms())
+    user.user_permissions.remove(*_admin_only_team_perms())
