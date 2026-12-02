@@ -57,6 +57,15 @@ def _team_perms() -> list[Permission]:
     )
 
 
+def _member_baseline_perms() -> list[Permission]:
+    return list(
+        Permission.objects.filter(
+            content_type__app_label="schedule",
+            codename__in=MEMBER_BASELINE_PERMS,
+        )
+    )
+
+
 def _admin_only_schedule_perms() -> list[Permission]:
     return list(
         Permission.objects.filter(content_type__app_label="schedule").exclude(
@@ -103,3 +112,8 @@ def revoke_team_admin_perms(user) -> None:
     if user.team_memberships.filter(role="admin", valid_to__isnull=True).exists():
         return
     user.user_permissions.remove(*_admin_only_team_perms())
+
+
+def grant_member_baseline_perms(user) -> None:
+    """Grant the perms every active member needs. Idempotent."""
+    user.user_permissions.add(*_member_baseline_perms())

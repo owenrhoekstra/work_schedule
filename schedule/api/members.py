@@ -28,6 +28,7 @@ from ninja.errors import HttpError
 
 from schedule.admin_grants import (
     grant_company_admin_perms,
+    grant_member_baseline_perms,
     revoke_company_admin_perms,
 )
 from schedule.errors import RuleError
@@ -103,6 +104,7 @@ def approve_membership(request, company_id: UUID, user_id: str):
         m.status = CompanyMembership.STATUS_ACTIVE
         m.role = CompanyMembership.ROLE_MEMBER
         m.save(update_fields=["status", "role"])
+        grant_member_baseline_perms(m.user)
     return _row_for(company, user_id)
 
 

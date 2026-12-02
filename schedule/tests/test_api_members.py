@@ -120,8 +120,9 @@ class MembersApiTests(TestCase):
         self.assertEqual(data["status"], "active")
         self.assertEqual(data["role"], "member")
         self.assertIsNone(data["requested_at"])
-        m = CompanyMembership.objects.get(company=self.company, user=pend)
-        self.assertEqual(m.status, "active")
+        pend = User.objects.get(pk=pend.pk)  # drop Django's cached perms
+        self.assertTrue(pend.has_perm("schedule.view_shift"))
+        self.assertTrue(pend.has_perm("schedule.view_employee"))
 
     def test_approve_non_pending_is_409(self):
         self.client.force_login(self.admin)
