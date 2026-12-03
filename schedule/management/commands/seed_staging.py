@@ -30,6 +30,12 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
+# NOTE: adjust this import to wherever your grant helpers actually live.
+from schedule.admin_grants import (
+    grant_company_admin_perms,
+    grant_member_baseline_perms,
+    grant_team_admin_perms,
+)
 from schedule.models import (
     Company,
     CompanyMembership,
@@ -223,6 +229,16 @@ class Command(BaseCommand):
         team_m(users["tech"], teams["clinical"], TeamMembership.ROLE_MEMBER)
         team_m(users["tech"], teams["main"], TeamMembership.ROLE_MEMBER)
         self.stdout.write("  memberships ready")
+
+        # Mirror what the real promote/join paths do. Seeding rows directly
+        # bypasses them, so grants have to be applied by hand. All helpers
+        # are idempotent. (`super` is a superuser and needs none of this.)
+        for key in ("manager", "reception", "tech"):
+            grant_member_baseline_perms(users[key])  # view_shift, view_employee
+        grant_team_admin_perms(users["manager"])
+        grant_company_admin_perms(users["admin"])
+        grant_company_admin_perms(users["admin_b"])
+        self.stdout.write("  permissions granted")
 
     # ------------------------------------------------------------------
     # Employees
