@@ -393,14 +393,14 @@ class WeekEndpointTests(TestCase):
         return [r["id"] for r in rows]
 
     def test_sorted_by_team_display_order_unassigned_last(self):
-        kitchen = self._mk_team("Kitchen", 20)
-        front = self._mk_team("Front", 10)
+        kitchen = self._mk_team("Kitchen", 10)
+        front = self._mk_team("Front", 20)
         k = self._emp_on(kitchen, "k@x.com")  # created first on purpose
         f = self._emp_on(front, "f@x.com")
         rows = self._company_rows()
         self.assertEqual(
             self._row_ids(rows),
-            [str(f.id), str(k.id), str(self.admin_emp.id)],
+            [str(k.id), str(f.id), str(self.admin_emp.id)],
         )
 
     def test_equal_team_orders_sort_by_team_name(self):

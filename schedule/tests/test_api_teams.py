@@ -4,6 +4,7 @@ from datetime import date
 from unittest import mock
 
 from django.contrib.auth.models import User
+from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
 
@@ -584,10 +585,10 @@ class TeamsApiTests(TestCase):
         )
 
     def test_list_sorted_by_display_order(self):
-        self._set_orders(team_a=20, team_b=10)
+        self._set_orders(team_a=10, team_b=20)
         self.client.force_login(self.admin)
         data = self.client.get(self._list_url()).json()
-        self.assertEqual([t["name"] for t in data], ["Front", "Kitchen"])
+        self.assertEqual([t["name"] for t in data], ["Kitchen", "Front"])
         self.assertEqual([t["position"] for t in data], [0, 1])
 
     def test_list_ties_sort_by_name(self):
@@ -746,3 +747,15 @@ class TeamsApiTests(TestCase):
             res = self._patch(self._team_url(self.team_a.id), {"position": 1})
         self.assertEqual(res.status_code, 200)
         save.assert_not_called()
+
+    def test_failed_move_rolls_back_rename(self):
+        self.client.force_login(self.admin)
+        with mock.patch(
+            "schedule.api.teams.move_to_position", side_effect=IntegrityError
+        ):
+            res = self._patch(
+                self._team_url(self.team_a.id), {"name": "Galley", "position": 1}
+            )
+        self.assertEqual(res.status_code, 422)
+        self.team_a.refresh_from_db()
+        self.assertEqual(self.team_a.name, "Kitchen")

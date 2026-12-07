@@ -215,8 +215,8 @@ class PrintRowOrderTests(TestCase):
     def test_print_page_rows_follow_team_order(self):
         manager = make_management_user("printorder", company=self.company)
         login_as(self.client, manager, self.company)
-        kitchen = self._team("Kitchen", 20)
-        front = self._team("Front", 10)
+        kitchen = self._team("Kitchen", 10)
+        front = self._team("Front", 20)
         unassigned = self._emp("u@x.com")  # created first on purpose
         k = self._emp("k@x.com", team=kitchen)
         f = self._emp("f@x.com", team=front)
@@ -225,7 +225,7 @@ class PrintRowOrderTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         rows = resp.context["weeks"][0]["rows"]
-        self.assertEqual([r["employee"].pk for r in rows], [f.pk, k.pk, unassigned.pk])
+        self.assertEqual([r["employee"].pk for r in rows], [k.pk, f.pk, unassigned.pk])
 
 
 @override_settings(CACHES=_LOCMEM_CACHES)

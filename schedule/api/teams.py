@@ -217,14 +217,19 @@ def update_team(request, team_id: str, payload: TeamUpdate):
     if payload.allow_member_view_all is not None:
         team.allow_member_view_all = payload.allow_member_view_all
         changed.append("allow_member_view_all")
-    if changed:
-        try:
-            team.save(update_fields=changed)
-        except IntegrityError:
-            raise FieldError("name", "A team with that name already exists.")
 
-    if payload.position is not None:
-        move_to_position(team.company, team.company.teams, team, payload.position)
+    try:
+        with transaction.atomic():
+            if changed:
+                team.save(update_fields=changed)
+            if payload.position is not None:
+                move_to_position(
+                    team.company, team.company.teams, team, payload.position
+                )
+    except IntegrityError:
+        if "name" not in changed:
+            raise
+        raise FieldError("name", "A team with that name already exists.")
     return _team_row(request.company, team)
 
 
