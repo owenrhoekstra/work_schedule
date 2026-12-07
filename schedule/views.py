@@ -47,6 +47,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from schedule.selectors import sort_employees_for_schedule
 from work_schedule.auth import (
     company_admin_required,
     viable_memberships,
@@ -334,6 +335,8 @@ def _build_schedule_rows(week_start, company, employee_pk=None):
     employees = list(_employees_for_week(week_start, company))
     if employee_pk is not None:
         employees = [e for e in employees if e.pk == employee_pk]
+    else:
+        employees = sort_employees_for_schedule(employees)
     day_overrides = {
         o.date: o
         for o in DayOverride.objects.filter(date__in=week_dates, company=company)

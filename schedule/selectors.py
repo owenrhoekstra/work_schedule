@@ -580,6 +580,12 @@ def _employee_sort_key(employee):
     )
 
 
+def sort_employees_for_schedule(employees):
+    """Team order, then role order, keeping the incoming (start-date) order
+    for ties. Shared by the week API and the print view so both match."""
+    return sorted(employees, key=_employee_sort_key)
+
+
 def week_schedule_for_scope(company, week_start, scope, viewer, team=None):
     """..."""
     employee = _employee_for(viewer, company)
@@ -587,7 +593,7 @@ def week_schedule_for_scope(company, week_start, scope, viewer, team=None):
     employees = list(
         _scoped_employees(company, week_start, scope, viewer, employee, team)
     )
-    employees.sort(key=_employee_sort_key)
+    employees = sort_employees_for_schedule(employees)
     week_dates = [week_start + timedelta(days=d) for d in DAYS]
 
     day_overrides = {

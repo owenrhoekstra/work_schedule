@@ -38,7 +38,9 @@ export interface WeekEmployee {
   last_name: string;
   display_name: string;
   team_name: string | null; // default team's name, null if unassigned
+  team_order: number | null; // default team's display_order; null if unassigned
   team_role_name: string | null; // role within that team, null if unset
+  team_role_order: number | null; // that role's display_order; null if no role
   last_day: string | null;
   cycle: CycleRef | null;
   cells: Cell[];

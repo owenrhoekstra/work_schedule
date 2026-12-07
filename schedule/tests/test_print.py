@@ -4,14 +4,18 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from schedule.models import EmployeeTeam, Team, TeamRole
 from schedule.scheduling import _ordinal
+from schedule.views import _build_schedule_rows
 
+from ._helpers import login_as
 from .factories import (
+    make_company,
     make_employee,
     make_management_user,
     make_member_user,
-    make_team_role,
     make_staff_user,
+    make_team_role,
 )
 
 _LOCMEM_CACHES = {
@@ -142,6 +146,86 @@ class PrintScheduleTests(TestCase):
     def test_paper_has_mode_class(self):
         resp = self.client.get(reverse("print_schedule"), {"color": "bw"})
         self.assertContains(resp, "mode-bw")
+
+
+@override_settings(CACHES=_LOCMEM_CACHES)
+class PrintRowOrderTests(TestCase):
+    """The print rows must follow the same team/role order as the week API."""
+
+    def setUp(self):
+        self.company = make_company()
+        self.today = timezone.localdate()
+        self.week_start = self.today - timedelta(days=self.today.weekday())
+
+    def _team(self, name, order):
+        return Team.objects.create(company=self.company, name=name, display_order=order)
+
+    def _emp(self, email, team=None, role=None, **kwargs):
+        emp = make_employee(
+            company=self.company, with_pattern=True, email=email, **kwargs
+        )
+        if team is not None:
+            EmployeeTeam.objects.create(
+                employee=emp,
+                team=team,
+                role=role,
+                is_default=True,
+                valid_from=self.today,
+            )
+        return emp
+
+    def _order(self, **kwargs):
+        rows, _ = _build_schedule_rows(self.week_start, self.company, **kwargs)
+        return [r["employee"].pk for r in rows]
+
+    def test_rows_follow_team_order_unassigned_last(self):
+        kitchen = self._team("Kitchen", 20)
+        front = self._team("Front", 10)
+        unassigned = self._emp("u@x.com")  # created first on purpose
+        k = self._emp("k@x.com", team=kitchen)
+        f = self._emp("f@x.com", team=front)
+        self.assertEqual(self._order(), [f.pk, k.pk, unassigned.pk])
+
+    def test_rows_follow_role_order_within_team(self):
+        team = self._team("Kitchen", 10)
+        chef = TeamRole.objects.create(team=team, name="Chef", display_order=20)
+        cook = TeamRole.objects.create(team=team, name="Cook", display_order=10)
+        e_none = self._emp("none@x.com", team=team)  # created first on purpose
+        e_chef = self._emp("chef@x.com", team=team, role=chef)
+        e_cook = self._emp("cook@x.com", team=team, role=cook)
+        self.assertEqual(self._order(), [e_cook.pk, e_chef.pk, e_none.pk])
+
+    def test_ties_keep_start_date_order(self):
+        # Same team, no roles: the stable sort preserves start-date order.
+        team = self._team("Kitchen", 10)
+        later = self._emp(
+            "later@x.com", team=team, start_date=self.today - timedelta(days=30)
+        )
+        earlier = self._emp(
+            "earlier@x.com", team=team, start_date=self.today - timedelta(days=90)
+        )
+        self.assertEqual(self._order(), [earlier.pk, later.pk])
+
+    def test_single_employee_path_still_works(self):
+        team = self._team("Kitchen", 10)
+        self._emp("a@x.com", team=team)
+        target = self._emp("b@x.com", team=team)
+        self.assertEqual(self._order(employee_pk=target.pk), [target.pk])
+
+    def test_print_page_rows_follow_team_order(self):
+        manager = make_management_user("printorder", company=self.company)
+        login_as(self.client, manager, self.company)
+        kitchen = self._team("Kitchen", 20)
+        front = self._team("Front", 10)
+        unassigned = self._emp("u@x.com")  # created first on purpose
+        k = self._emp("k@x.com", team=kitchen)
+        f = self._emp("f@x.com", team=front)
+
+        resp = self.client.get(reverse("print_schedule"))
+
+        self.assertEqual(resp.status_code, 200)
+        rows = resp.context["weeks"][0]["rows"]
+        self.assertEqual([r["employee"].pk for r in rows], [f.pk, k.pk, unassigned.pk])
 
 
 @override_settings(CACHES=_LOCMEM_CACHES)

@@ -28,7 +28,7 @@ class OrderingHelperTests(TestCase):
         return [r.name for r in self._ordered()]
 
     def _move(self, role, position):
-        move_to_position(self._ordered(), role, position)
+        move_to_position(self.team, self.team.team_roles, role, position)
 
     # --- move_to_position --------------------------------------------
 

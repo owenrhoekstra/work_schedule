@@ -1,6 +1,7 @@
 """Tests for /api/v1/companies/<cid>/teams/ and /api/v1/teams/<tid>/..."""
 
 from datetime import date
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -738,3 +739,10 @@ class TeamsApiTests(TestCase):
         self.assertEqual(
             (self.team_a.display_order, self.team_b.display_order), (20, 10)
         )
+
+    def test_position_only_move_does_not_save_team_fields(self):
+        self.client.force_login(self.admin)
+        with mock.patch.object(Team, "save") as save:
+            res = self._patch(self._team_url(self.team_a.id), {"position": 1})
+        self.assertEqual(res.status_code, 200)
+        save.assert_not_called()

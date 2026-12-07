@@ -99,11 +99,13 @@ export function useMoveTeam() {
     onSuccess: () => {
       // A move renumbers every team, so every cached team is stale: the list,
       // each team's detail query (its `position`), and the schedule's row order.
-      void qc.invalidateQueries({ queryKey: ["teams"] });
       void qc.invalidateQueries({
         predicate: ({ queryKey }) => queryKey[0] === "team" && queryKey.length === 2,
       });
       void qc.invalidateQueries({ queryKey: ["week"] });
+      // Returned, so the mutation stays pending (arrows stay disabled) until
+      // the list has fresh positions. Otherwise a second click sends a stale target.
+      return qc.invalidateQueries({ queryKey: ["teams"] });
     },
   });
 }
@@ -143,7 +145,7 @@ function useTeamMutation<V, R>(
   return useMutation({
     mutationFn: (v: V) => fn(toValue(teamId), v),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["team", toValue(teamId)] });
+      const refreshTeam = qc.invalidateQueries({ queryKey: ["team", toValue(teamId)] });
       if (opts.memberList) {
         void qc.invalidateQueries({ queryKey: ["teams"] });
       }
@@ -153,6 +155,7 @@ function useTeamMutation<V, R>(
       } else if (opts.schedule) {
         void qc.invalidateQueries({ queryKey: ["week"] });
       }
+      return refreshTeam;
     },
   });
 }
