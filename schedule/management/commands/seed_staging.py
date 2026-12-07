@@ -163,7 +163,7 @@ class Command(BaseCommand):
 
     def _user(self, email, first, last):
         user, created = User.objects.get_or_create(
-            username=email,
+            username = email.split("@")[0],
             defaults={"email": email, "first_name": first, "last_name": last},
         )
         if created:
