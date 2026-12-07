@@ -166,9 +166,10 @@ def _week_offset_for(week_start, pattern):
 def _employees_for_week(week_start, company):
     """Employees with any employment period overlapping this week.
 
-    Ordering: start_date ascending. The old role-based ordering is gone
-    (roles now live per-team); Branch B replaces this with team grouping.
-    Between Branch A and Branch B, the roster is start-date-sorted.
+    Ordering: start_date ascending. This is the tiebreaker only. Callers
+    that display the roster re-sort with sort_employees_for_schedule
+    (team order, then role order), and Python's stable sort keeps this
+    start-date order within each team/role group.
 
     Prefetches team_links + team + role so _employee_week_row can
     derive the default team's name and role without N+1 queries.

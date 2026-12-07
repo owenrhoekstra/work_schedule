@@ -84,7 +84,11 @@ class WeekEmployee(Schema):
     last_name: str
     display_name: str
     team_name: str | None  # default team's name, None if unassigned
+    team_order: (
+        int | None
+    )  # default team's display_order (sort key), None if unassigned
     team_role_name: str | None  # role within that team, None if unset
+    team_role_order: int | None  # that role's display_order (sort key), None if unset
     last_day: str | None
     cycle: CycleRef | None
     cells: list[Cell]
@@ -222,6 +226,7 @@ class TeamSchema(Schema):
     name: str
     allow_member_view_all: bool
     member_count: int
+    position: int
 
 
 class TeamCreate(Schema):
@@ -230,8 +235,9 @@ class TeamCreate(Schema):
 
 
 class TeamUpdate(Schema):
-    name: str
-    allow_member_view_all: bool
+    name: str | None = None
+    allow_member_view_all: bool | None = None
+    position: int | None = None
 
 
 class TeamMemberSchema(Schema):

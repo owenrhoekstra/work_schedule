@@ -33,6 +33,7 @@ from schedule.models import (
     TeamMembership,
     TeamRole,
 )
+from schedule.ordering import lock_scope, move_to_position, next_display_order
 from schedule.selectors import (
     _team_row,
     team_admins_rows,
@@ -163,9 +164,11 @@ def create_team(request, company_id: UUID, payload: TeamCreate):
         raise FieldError("name", "A team with that name already exists.")
     try:
         with transaction.atomic():
+            lock_scope(company)
             team = Team.objects.create(
                 company=company,
                 name=name,
+                display_order=next_display_order(company.teams),
                 allow_member_view_all=payload.allow_member_view_all,
             )
     except IntegrityError:
@@ -192,18 +195,40 @@ def get_team(request, team_id: str):
 def update_team(request, team_id: str, payload: TeamUpdate):
     team = _team_in_company(request, team_id)
     _require_team_access(request, team)
-    name = _clean_team_name(payload.name)
-    if (
-        Team.objects.filter(company=team.company, name__iexact=name)
-        .exclude(pk=team.pk)
-        .exists()
-    ):
-        raise FieldError("name", "A team with that name already exists.")
-    team.name = name
-    team.allow_member_view_all = payload.allow_member_view_all
+
+    # Reordering affects every team in the company, so it's company-admin
+    # only. Checked up front so nothing is written on a 403.
+    if payload.position is not None and not getattr(request, "is_company_admin", False):
+        raise HttpError(403, "Only company admins can reorder teams.")
+
+    # Save only the fields the request actually sent, so a request can't
+    # write back stale values for fields it didn't supply.
+    changed: list[str] = []
+    if payload.name is not None:
+        name = _clean_team_name(payload.name)
+        if (
+            Team.objects.filter(company=team.company, name__iexact=name)
+            .exclude(pk=team.pk)
+            .exists()
+        ):
+            raise FieldError("name", "A team with that name already exists.")
+        team.name = name
+        changed.append("name")
+    if payload.allow_member_view_all is not None:
+        team.allow_member_view_all = payload.allow_member_view_all
+        changed.append("allow_member_view_all")
+
     try:
-        team.save(update_fields=["name", "allow_member_view_all"])
+        with transaction.atomic():
+            if changed:
+                team.save(update_fields=changed)
+            if payload.position is not None:
+                move_to_position(
+                    team.company, team.company.teams, team, payload.position
+                )
     except IntegrityError:
+        if "name" not in changed:
+            raise
         raise FieldError("name", "A team with that name already exists.")
     return _team_row(request.company, team)
 
@@ -470,10 +495,11 @@ def create_role(request, team_id: str, payload: TeamRoleCreate):
         raise FieldError("name", "This team already has a role with that name.")
     try:
         with transaction.atomic():
-            last = team.team_roles.order_by("-display_order").first()
-            next_order = (last.display_order + 10) if last else 10
+            lock_scope(team)
             role = TeamRole.objects.create(
-                team=team, name=name, display_order=next_order
+                team=team,
+                name=name,
+                display_order=next_display_order(team.team_roles),
             )
     except IntegrityError:
         raise FieldError("name", "This team already has a role with that name.")
@@ -514,14 +540,7 @@ def update_role(request, team_id: str, role_id: str, payload: TeamRoleUpdate):
         role.save(update_fields=["name"])
 
     if payload.position is not None:
-        sorted_roles = list(team.team_roles.order_by("display_order", "name"))
-        sorted_roles = [r for r in sorted_roles if r.pk != role.pk]
-        target = max(0, min(payload.position, len(sorted_roles)))
-        sorted_roles.insert(target, role)
-        with transaction.atomic():
-            for i, r in enumerate(sorted_roles):
-                r.display_order = (i + 1) * 10
-                r.save(update_fields=["display_order"])
+        move_to_position(team, team.team_roles, role, payload.position)
 
     sorted_roles = list(team.team_roles.order_by("display_order", "name"))
     position = next(i for i, r in enumerate(sorted_roles) if r.pk == role.pk)

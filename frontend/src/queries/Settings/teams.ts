@@ -4,6 +4,7 @@ import { ApiError, request } from "@/composables/useApi";
 import type {
   AssignMember,
   MoveRole,
+  MoveTeam,
   Team,
   TeamAdmin,
   TeamCreate,
@@ -82,6 +83,28 @@ export function useUpdateTeam() {
       request<Team>(`/teams/${id}/`, { method: "PATCH", body }),
     onSuccess: (team) => {
       qc.setQueryData(teamKeys.detail(team.id), team);
+      // A rename changes team_name on schedule rows and in the Employees list.
+      void qc.invalidateQueries({ queryKey: ["employees"] });
+      void qc.invalidateQueries({ queryKey: ["week"] });
+      return qc.invalidateQueries({ queryKey: ["teams"] });
+    },
+  });
+}
+
+export function useMoveTeam() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ team_id, position }: MoveTeam) =>
+      request<Team>(`/teams/${team_id}/`, { method: "PATCH", body: { position } }),
+    onSuccess: () => {
+      // A move renumbers every team, so every cached team is stale: the list,
+      // each team's detail query (its `position`), and the schedule's row order.
+      void qc.invalidateQueries({
+        predicate: ({ queryKey }) => queryKey[0] === "team" && queryKey.length === 2,
+      });
+      void qc.invalidateQueries({ queryKey: ["week"] });
+      // Returned, so the mutation stays pending (arrows stay disabled) until
+      // the list has fresh positions. Otherwise a second click sends a stale target.
       return qc.invalidateQueries({ queryKey: ["teams"] });
     },
   });
@@ -107,26 +130,32 @@ export function useDeleteTeam() {
  * not team membership; still need ["employees"] (role_name column)
  * and ["week"] (schedule subtext).
  *
- * Team-admin CRUD (grant/revoke) and role list CRUD don't need either
+ * `schedule` — the mutation only changes how the schedule is ordered or
+ * labelled (e.g. reordering roles), so just ["week"] is stale.
+ *
+ * Team-admin CRUD (grant/revoke) and role create/delete don't need any
  * flag — the team detail query alone is enough.
  */
 function useTeamMutation<V, R>(
   teamId: MaybeRefOrGetter<string>,
   fn: (id: string, v: V) => Promise<R>,
-  opts: { memberList?: boolean; employeeRole?: boolean } = {},
+  opts: { memberList?: boolean; employeeRole?: boolean; schedule?: boolean } = {},
 ) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: V) => fn(toValue(teamId), v),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["team", toValue(teamId)] });
+      const refreshTeam = qc.invalidateQueries({ queryKey: ["team", toValue(teamId)] });
       if (opts.memberList) {
         void qc.invalidateQueries({ queryKey: ["teams"] });
       }
       if (opts.memberList || opts.employeeRole) {
         void qc.invalidateQueries({ queryKey: ["employees"] });
         void qc.invalidateQueries({ queryKey: ["week"] });
+      } else if (opts.schedule) {
+        void qc.invalidateQueries({ queryKey: ["week"] });
       }
+      return refreshTeam;
     },
   });
 }
@@ -194,9 +223,12 @@ export const useDeleteRole = (id: Id) =>
   );
 
 export const useMoveRole = (id: Id) =>
-  useTeamMutation<MoveRole, TeamRole>(id, (tid, body) =>
-    request<TeamRole>(`/teams/${tid}/roles/${body.role_id}/`, {
-      method: "PATCH",
-      body: { position: body.position },
-    }),
+  useTeamMutation<MoveRole, TeamRole>(
+    id,
+    (tid, body) =>
+      request<TeamRole>(`/teams/${tid}/roles/${body.role_id}/`, {
+        method: "PATCH",
+        body: { position: body.position },
+      }),
+    { schedule: true },
   );

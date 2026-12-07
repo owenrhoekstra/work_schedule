@@ -22,6 +22,7 @@ from .models import (
     ShiftOverride,
     Team,
     TeamMembership,
+    TeamRole,
 )
 from .scheduling import (
     DAY_LABELS,
@@ -481,8 +482,14 @@ def _employee_week_row(employee, week_start, overrides_by_employee, day_override
         "last_name": employee.last_name,
         "display_name": f"{employee.first_name} {employee.last_name}".strip(),
         "team_name": default_team.team.name if default_team else None,
+        "team_order": default_team.team.display_order if default_team else None,
         "team_role_name": (
             default_team.role.name if default_team and default_team.role else None
+        ),
+        "team_role_order": (
+            default_team.role.display_order
+            if default_team and default_team.role
+            else None
         ),
         "last_day": employee.last_day.isoformat() if employee.last_day else None,
         "cycle": cycle,
@@ -554,6 +561,50 @@ def _scoped_employees(company, week_start, scope, viewer, employee, team=None):
 # ---------------------------------------------------------------------------
 
 
+def sort_employees_for_schedule(employees):
+    """Order employees by default team, then role, keeping incoming order for ties.
+
+    Team and role ranks come from the database's own (display_order, name)
+    ordering, the same ordering Settings and move_to_position use, so a tie on
+    display_order can't be broken differently here than there. Unassigned
+    employees sort last; roleless ones sort after roled ones within their team.
+    Shared by the week API and the print view.
+    """
+    employees = list(employees)
+    links = {e.pk: _default_team_assignment(e) for e in employees}
+    team_ids = {link.team_id for link in links.values() if link}
+    role_ids = {link.role_id for link in links.values() if link and link.role_id}
+    team_rank = {
+        pk: i
+        for i, pk in enumerate(
+            Team.objects.filter(pk__in=team_ids)
+            .order_by("display_order", "name")
+            .values_list("pk", flat=True)
+        )
+    }
+    role_rank = {
+        pk: i
+        for i, pk in enumerate(
+            TeamRole.objects.filter(pk__in=role_ids)
+            .order_by("display_order", "name")
+            .values_list("pk", flat=True)
+        )
+    }
+
+    def key(employee):
+        link = links[employee.pk]
+        if link is None:
+            return (True, 0, True, 0)
+        return (
+            False,
+            team_rank[link.team_id],
+            link.role_id is None,
+            role_rank.get(link.role_id, 0),
+        )
+
+    return sorted(employees, key=key)
+
+
 def week_schedule_for_scope(company, week_start, scope, viewer, team=None):
     """..."""
     employee = _employee_for(viewer, company)
@@ -561,6 +612,7 @@ def week_schedule_for_scope(company, week_start, scope, viewer, team=None):
     employees = list(
         _scoped_employees(company, week_start, scope, viewer, employee, team)
     )
+    employees = sort_employees_for_schedule(employees)
     week_dates = [week_start + timedelta(days=d) for d in DAYS]
 
     day_overrides = {
@@ -678,21 +730,37 @@ def company_members_for_list(company):
 # ---------------------------------------------------------------------------
 
 
-def _team_row(company, team, member_count: int | None = None) -> dict:
+def _team_positions(company) -> dict:
+    """Team id → 0-based position in the company's team order."""
+    ids = (
+        Team.objects.filter(company=company)
+        .order_by("display_order", "name")
+        .values_list("id", flat=True)
+    )
+    return {team_id: i for i, team_id in enumerate(ids)}
+
+
+def _team_row(
+    company, team, member_count: int | None = None, position: int | None = None
+) -> dict:
     """Team → Settings list/detail row.
 
-    `company` first to match AGENTS.md selector convention. Not used in
-    the body (team is already company-scoped) — kept for consistency.
+    `company` first to match AGENTS.md selector convention. `position` is
+    the team's index in the whole company's ordering; computed here when
+    the caller (single-team paths) doesn't already have it.
     """
     if member_count is None:
         member_count = team.employee_links.filter(
             team__company=company, valid_to__isnull=True
         ).count()
+    if position is None:
+        position = _team_positions(company)[team.id]
     return {
         "id": str(team.id),
         "name": team.name,
         "allow_member_view_all": team.allow_member_view_all,
         "member_count": member_count,
+        "position": position,
     }
 
 
@@ -708,24 +776,32 @@ def team_list_for_user(company, viewer) -> list[dict]:
 
     from work_schedule.auth import is_company_admin
 
-    if is_company_admin(viewer, company):
-        qs = Team.objects.filter(company=company)
-    else:
-        team_ids = TeamMembership.objects.filter(
-            user=viewer,
-            role="admin",
-            valid_to__isnull=True,
-            team__company=company,
-        ).values_list("team_id", flat=True)
-        qs = Team.objects.filter(company=company, pk__in=team_ids)
-
-    qs = qs.annotate(
-        _member_count=Count(
-            "employee_links",
-            filter=Q(employee_links__valid_to__isnull=True),
+    all_teams = list(
+        Team.objects.filter(company=company)
+        .annotate(
+            _member_count=Count(
+                "employee_links",
+                filter=Q(employee_links__valid_to__isnull=True),
+            )
         )
-    ).order_by("name")
-    return [_team_row(company, t, t._member_count) for t in qs]
+        .order_by("display_order", "name")
+    )
+    if is_company_admin(viewer, company):
+        visible = {t.id for t in all_teams}
+    else:
+        visible = set(
+            TeamMembership.objects.filter(
+                user=viewer,
+                role="admin",
+                valid_to__isnull=True,
+                team__company=company,
+            ).values_list("team_id", flat=True)
+        )
+    return [
+        _team_row(company, t, t._member_count, i)
+        for i, t in enumerate(all_teams)
+        if t.id in visible
+    ]
 
 
 def team_members_rows(company, team) -> list[dict]:

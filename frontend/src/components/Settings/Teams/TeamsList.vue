@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhArrowDown, PhArrowUp } from "@phosphor-icons/vue";
 import { useQuery } from "@tanstack/vue-query";
 import { computed, ref } from "vue";
 import { RouterLink } from "vue-router";
@@ -10,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { apiMessage } from "@/composables/Settings/apiErrors";
 import { useSettingsAccess } from "@/composables/Settings/useSettingsAccess";
-import { teamsQueryOptions, useUpdateTeam } from "@/queries/Settings/teams";
+import { teamsQueryOptions, useMoveTeam, useUpdateTeam } from "@/queries/Settings/teams";
 import type { Team } from "@/types/Settings/teams";
 
 const { companyId, companyAdmin, canManage } = useSettingsAccess();
@@ -23,8 +24,19 @@ const {
 } = useQuery(computed(() => teamsQueryOptions(companyId.value)));
 
 const update = useUpdateTeam();
+const move = useMoveTeam();
+const busy = computed(() => update.isPending.value || move.isPending.value);
 const createOpen = ref(false);
 const error = ref("");
+
+async function shift(team: Team, delta: -1 | 1) {
+  error.value = "";
+  try {
+    await move.mutateAsync({ team_id: team.id, position: team.position + delta });
+  } catch (e) {
+    error.value = apiMessage(e);
+  }
+}
 
 async function toggle(team: Team, value: boolean) {
   error.value = "";
@@ -65,7 +77,7 @@ async function toggle(team: Team, value: boolean) {
     </p>
 
     <ul v-else class="divide-y rounded-lg border">
-      <li v-for="t in teams" :key="t.id" class="flex items-center gap-4 p-4">
+      <li v-for="(t, i) in teams" :key="t.id" class="flex items-center gap-4 p-4">
         <RouterLink
           :to="{ name: 'settings', params: { section: 'teams', id: t.id } }"
           class="min-w-0 flex-1 rounded-md outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -83,9 +95,32 @@ async function toggle(team: Team, value: boolean) {
           <Switch
             :id="`view-all-${t.id}`"
             :model-value="t.allow_member_view_all"
-            :disabled="!canManage(t.id) || update.isPending.value"
+            :disabled="!canManage(t.id) || busy"
             @update:model-value="(v: boolean) => toggle(t, v)"
           />
+        </div>
+
+        <div v-if="companyAdmin" class="flex items-center">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            :disabled="busy || i === 0"
+            :aria-label="`Move ${t.name} up`"
+            @click="shift(t, -1)"
+          >
+            <PhArrowUp class="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            :disabled="busy || i === teams.length - 1"
+            :aria-label="`Move ${t.name} down`"
+            @click="shift(t, 1)"
+          >
+            <PhArrowDown class="size-4" aria-hidden="true" />
+          </Button>
         </div>
       </li>
     </ul>

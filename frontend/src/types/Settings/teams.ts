@@ -3,9 +3,14 @@ export interface Team {
   name: string;
   allow_member_view_all: boolean;
   member_count: number;
+  position: number; // 0-based order within the company
 }
-export type TeamCreate = Omit<Team, "id" | "member_count">;
-export type TeamUpdate = TeamCreate;
+export type TeamCreate = Omit<Team, "id" | "member_count" | "position">;
+export type TeamUpdate = Partial<TeamCreate> & { position?: number };
+export interface MoveTeam {
+  team_id: string;
+  position: number;
+}
 
 /** EmployeeTeam: an employee's assignment to a team. */
 export interface TeamMember {
