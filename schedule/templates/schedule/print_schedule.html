@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}" />
-    <title>Print schedule — {{ app_name }}</title>
+    <title>{{ app_name }} — Print</title>
     <style>
         * { box-sizing: border-box; }
         html, body {
@@ -352,7 +352,7 @@
 </head>
 <body>
     <div class="config-bar screen-only">
-        <a href="{% url 'home' %}">← Home</a>
+        <a href="{% url 'schedule_spa' %}">← Home</a>
         <form method="get" id="config-form">
             <label>
                 Week starting
@@ -384,7 +384,7 @@
     <div class="paper mode-{{ color_mode }}">
         <div class="print-header">
             <div class="title-block">
-                <h1>{{ app_name }}</h1>
+                <h1>{{ company_name }}</h1>
                 <div class="subtitle">{{ range_label }}</div>
                 <div class="generated">
                     Generated {{ generated_at|date:"F j, Y \a\t g:i A" }}

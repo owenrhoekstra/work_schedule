@@ -18,12 +18,18 @@ router.isReady().finally(() => (ready.value = true));
 // MenuBar + page container only on non-public, ready routes. On the
 // login shell: ready + public => no chrome.
 const showChrome = computed(() => ready.value && !route.meta.public);
+const wide = computed(() => route.meta.wide === true);
 </script>
 
 <template>
   <MenuBar v-if="showChrome" />
 
-  <div :class="[showChrome && 'w-full mx-auto px-4 xl:px-8 max-w-7xl']">
+  <div
+    :class="[
+      showChrome && 'w-full mx-auto px-4 xl:px-8',
+      showChrome && (wide ? 'max-w-360' : 'max-w-7xl'),
+    ]"
+  >
     <main id="main-content" tabindex="-1" :class="['outline-none', showChrome && 'w-full p-6']">
       <PageSkeleton v-if="!ready" />
       <RouterView v-else />

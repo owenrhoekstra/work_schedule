@@ -1,8 +1,8 @@
 import { createRouter, createWebHistory } from "vue-router";
+import { landing, sections } from "@/components/Settings/sections";
 import { ApiError } from "@/composables/useApi";
 import { queryClient } from "@/lib/queryClient";
 import { type CurrentUser, meQueryOptions } from "@/queries/me";
-import { landing, sections } from "@/components/Settings/sections";
 import Schedule from "@/views/Schedule.vue";
 import Settings from "@/views/Settings.vue";
 
@@ -15,7 +15,7 @@ export function createAppRouter() {
         path: "/schedule/",
         name: "schedule",
         component: Schedule,
-        meta: { title: "Schedule" },
+        meta: { title: "Schedule", wide: true },
       },
       {
         path: "/settings/:section?/:id?",

@@ -87,7 +87,7 @@ function goCurrent() {
     <p class="mt-2 text-sm text-muted-foreground">Ask a manager to add you to the schedule.</p>
   </div>
 
-  <div v-else-if="isPending && !week" class="mx-auto max-w-6xl space-y-2 pt-6">
+  <div v-else-if="isPending && !week" class="w-full space-y-2 pt-6">
     <ScheduleSkeleton />
   </div>
 
@@ -95,7 +95,7 @@ function goCurrent() {
     Could not load schedule: {{ error?.message ?? "Unknown error" }}
   </div>
 
-  <div v-else-if="week" class="mx-auto max-w-6xl space-y-2 pt-6">
+  <div v-else-if="week" class="w-full space-y-2 pt-6">
     <ScheduleToolbar
       :week="week.week"
       :scopes="week.available_scopes"

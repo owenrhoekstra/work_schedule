@@ -9,7 +9,10 @@ from django.conf import settings
 
 
 def app_name(request):
-    company = getattr(request, "company", None)
-    if company and company.app_name:
-        return {"app_name": company.app_name}
     return {"app_name": settings.APP_NAME}
+
+def company_name(request):
+    company = getattr(request, "company", None)
+    if company and company.name:
+        return {"company_name": company.name}
+    return {"company_name": settings.APP_NAME}

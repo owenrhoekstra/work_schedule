@@ -99,6 +99,7 @@ TEMPLATES = [
                 "accounts.context_processors.auth_flags",
                 "accounts.context_processors.oidc_enabled",
                 "work_schedule.context_processors.app_name",
+                "work_schedule.context_processors.company_name"
             ],
         },
     },
