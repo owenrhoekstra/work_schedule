@@ -10,6 +10,7 @@ from schedule.models import (
     EmployeeTeam,
     Team,
     TeamMembership,
+    TeamRole,
 )
 from schedule.tests._helpers import login_as
 from schedule.tests.factories import (
@@ -350,8 +351,8 @@ class WeekEndpointTests(TestCase):
 
     def test_employees_sorted_by_start_date(self):
         # Two employees with distinct start dates; the earlier-started
-        # employee sorts first, regardless of team/role. (Role-based
-        # ordering is gone; Branch B replaces this with team grouping.)
+        # employee sorts first. Both are unassigned, so they tie on team and
+        # role, and the stable sort keeps the original start-date order.
         later = make_employee(
             company=self.company,
             with_pattern=True,
@@ -368,3 +369,116 @@ class WeekEndpointTests(TestCase):
         data = self.client.get("/api/v1/schedule/week/?scope=company").json()
         ids = [e["id"] for e in data["employees"]]
         self.assertLess(ids.index(str(earlier.id)), ids.index(str(later.id)))
+
+    # ---- team / role ordering -------------------------------------------
+
+    def _mk_team(self, name, order):
+        return Team.objects.create(company=self.company, name=name, display_order=order)
+
+    def _emp_on(self, team, email, role=None):
+        emp = _make_employee_on_team(self.company, team, email=email)
+        if role is not None:
+            EmployeeTeam.objects.filter(employee=emp, team=team).update(
+                role=role, is_default=True
+            )
+        return emp
+
+    def _company_rows(self):
+        login_as(self.client, self.admin, self.company)
+        return self.client.get("/api/v1/schedule/week/?scope=company").json()[
+            "employees"
+        ]
+
+    def _row_ids(self, rows):
+        return [r["id"] for r in rows]
+
+    def test_sorted_by_team_display_order_unassigned_last(self):
+        kitchen = self._mk_team("Kitchen", 20)
+        front = self._mk_team("Front", 10)
+        k = self._emp_on(kitchen, "k@x.com")  # created first on purpose
+        f = self._emp_on(front, "f@x.com")
+        rows = self._company_rows()
+        self.assertEqual(
+            self._row_ids(rows),
+            [str(f.id), str(k.id), str(self.admin_emp.id)],
+        )
+
+    def test_equal_team_orders_sort_by_team_name(self):
+        kitchen = self._mk_team("Kitchen", 0)
+        front = self._mk_team("Front", 0)
+        k = self._emp_on(kitchen, "k@x.com")
+        f = self._emp_on(front, "f@x.com")
+        rows = self._company_rows()
+        self.assertEqual(
+            self._row_ids(rows),
+            [str(f.id), str(k.id), str(self.admin_emp.id)],
+        )
+
+    def test_within_team_sorted_by_role_order_unroled_last(self):
+        team = self._mk_team("Kitchen", 10)
+        chef = TeamRole.objects.create(team=team, name="Chef", display_order=20)
+        cook = TeamRole.objects.create(team=team, name="Cook", display_order=10)
+        e_none = self._emp_on(team, "none@x.com")  # created first on purpose
+        e_chef = self._emp_on(team, "chef@x.com", role=chef)
+        e_cook = self._emp_on(team, "cook@x.com", role=cook)
+        rows = self._company_rows()
+        self.assertEqual(
+            self._row_ids(rows),
+            [str(e_cook.id), str(e_chef.id), str(e_none.id), str(self.admin_emp.id)],
+        )
+
+    def test_role_order_does_not_leak_across_teams(self):
+        # Team order wins even when the later team's role has a lower
+        # display_order than the earlier team's.
+        team_a = self._mk_team("A", 10)
+        team_b = self._mk_team("B", 20)
+        role_a = TeamRole.objects.create(team=team_a, name="Late", display_order=90)
+        role_b = TeamRole.objects.create(team=team_b, name="Early", display_order=10)
+        e_b = self._emp_on(team_b, "b@x.com", role=role_b)
+        e_a = self._emp_on(team_a, "a@x.com", role=role_a)
+        rows = self._company_rows()
+        self.assertEqual(
+            self._row_ids(rows)[:2],
+            [str(e_a.id), str(e_b.id)],
+        )
+
+    def test_multi_team_employee_grouped_under_default_team(self):
+        team_a = self._mk_team("A", 10)
+        team_b = self._mk_team("B", 20)
+        team_c = self._mk_team("C", 30)
+        multi = self._emp_on(team_a, "multi@x.com")  # non-default link to A
+        EmployeeTeam.objects.create(
+            employee=multi, team=team_c, is_default=True, valid_from=self.today
+        )
+        only_b = self._emp_on(team_b, "b@x.com")
+        rows = self._company_rows()
+        # If multi were grouped under A they would come first.
+        self.assertEqual(
+            self._row_ids(rows)[:2],
+            [str(only_b.id), str(multi.id)],
+        )
+
+    def test_row_includes_team_and_role_order_values(self):
+        team = self._mk_team("Kitchen", 30)
+        role = TeamRole.objects.create(team=team, name="Chef", display_order=20)
+        EmployeeTeam.objects.create(
+            employee=self.admin_emp,
+            team=team,
+            role=role,
+            is_default=True,
+            valid_from=self.today,
+        )
+        login_as(self.client, self.admin, self.company)
+        row = self.client.get("/api/v1/schedule/week/?scope=me").json()["employees"][0]
+        self.assertEqual(row["team_order"], 30)
+        self.assertEqual(row["team_role_order"], 20)
+
+    def test_order_fields_null_when_unassigned_or_roleless(self):
+        team = self._mk_team("Kitchen", 30)
+        roleless = self._emp_on(team, "r@x.com")
+        rows = {r["id"]: r for r in self._company_rows()}
+        unassigned = rows[str(self.admin_emp.id)]
+        self.assertIsNone(unassigned["team_order"])
+        self.assertIsNone(unassigned["team_role_order"])
+        self.assertEqual(rows[str(roleless.id)]["team_order"], 30)
+        self.assertIsNone(rows[str(roleless.id)]["team_role_order"])

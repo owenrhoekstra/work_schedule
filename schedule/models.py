@@ -68,6 +68,7 @@ class Team(models.Model):
     id = models.UUIDField(primary_key=True, db_default=UUID7(), editable=False)
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="teams")
     name = models.CharField(max_length=100)
+    display_order = models.PositiveIntegerField(default=0)
     allow_member_view_all = models.BooleanField(
         default=False,
         help_text=(
@@ -78,7 +79,7 @@ class Team(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["company", "name"]
+        ordering = ["company", "display_order", "name"]
         constraints = [
             models.UniqueConstraint(
                 fields=["company", "name"], name="unique_team_per_company"

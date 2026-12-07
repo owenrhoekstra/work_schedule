@@ -481,8 +481,14 @@ def _employee_week_row(employee, week_start, overrides_by_employee, day_override
         "last_name": employee.last_name,
         "display_name": f"{employee.first_name} {employee.last_name}".strip(),
         "team_name": default_team.team.name if default_team else None,
+        "team_order": default_team.team.display_order if default_team else None,
         "team_role_name": (
             default_team.role.name if default_team and default_team.role else None
+        ),
+        "team_role_order": (
+            default_team.role.display_order
+            if default_team and default_team.role
+            else None
         ),
         "last_day": employee.last_day.isoformat() if employee.last_day else None,
         "cycle": cycle,
@@ -554,6 +560,26 @@ def _scoped_employees(company, week_start, scope, viewer, employee, team=None):
 # ---------------------------------------------------------------------------
 
 
+def _employee_sort_key(employee):
+    """Team order, then role order within the team, then the existing (start-date) order.
+
+    Uses the default team assignment, the same one the row displays.
+    Unassigned employees sort last; employees with no role sort after
+    those with one within their team.
+    """
+    link = _default_team_assignment(employee)
+    team = link.team if link else None
+    role = link.role if link else None
+    return (
+        team is None,
+        team.display_order if team else 0,
+        team.name.lower() if team else "",
+        role is None,
+        role.display_order if role else 0,
+        role.name.lower() if role else "",
+    )
+
+
 def week_schedule_for_scope(company, week_start, scope, viewer, team=None):
     """..."""
     employee = _employee_for(viewer, company)
@@ -561,6 +587,7 @@ def week_schedule_for_scope(company, week_start, scope, viewer, team=None):
     employees = list(
         _scoped_employees(company, week_start, scope, viewer, employee, team)
     )
+    employees.sort(key=_employee_sort_key)
     week_dates = [week_start + timedelta(days=d) for d in DAYS]
 
     day_overrides = {
@@ -678,21 +705,37 @@ def company_members_for_list(company):
 # ---------------------------------------------------------------------------
 
 
-def _team_row(company, team, member_count: int | None = None) -> dict:
+def _team_positions(company) -> dict:
+    """Team id → 0-based position in the company's team order."""
+    ids = (
+        Team.objects.filter(company=company)
+        .order_by("display_order", "name")
+        .values_list("id", flat=True)
+    )
+    return {team_id: i for i, team_id in enumerate(ids)}
+
+
+def _team_row(
+    company, team, member_count: int | None = None, position: int | None = None
+) -> dict:
     """Team → Settings list/detail row.
 
-    `company` first to match AGENTS.md selector convention. Not used in
-    the body (team is already company-scoped) — kept for consistency.
+    `company` first to match AGENTS.md selector convention. `position` is
+    the team's index in the whole company's ordering; computed here when
+    the caller (single-team paths) doesn't already have it.
     """
     if member_count is None:
         member_count = team.employee_links.filter(
             team__company=company, valid_to__isnull=True
         ).count()
+    if position is None:
+        position = _team_positions(company)[team.id]
     return {
         "id": str(team.id),
         "name": team.name,
         "allow_member_view_all": team.allow_member_view_all,
         "member_count": member_count,
+        "position": position,
     }
 
 
@@ -724,8 +767,9 @@ def team_list_for_user(company, viewer) -> list[dict]:
             "employee_links",
             filter=Q(employee_links__valid_to__isnull=True),
         )
-    ).order_by("name")
-    return [_team_row(company, t, t._member_count) for t in qs]
+    ).order_by("display_order", "name")
+    positions = _team_positions(company)
+    return [_team_row(company, t, t._member_count, positions[t.id]) for t in qs]
 
 
 def team_members_rows(company, team) -> list[dict]:

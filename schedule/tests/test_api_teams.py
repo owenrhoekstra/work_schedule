@@ -567,3 +567,174 @@ class TeamsApiTests(TestCase):
             {"role_id": str(other_role.id)},
         )
         self.assertEqual(res.status_code, 404)
+
+    # --- ordering ----------------------------------------------------
+
+    def _set_orders(self, **orders):
+        """e.g. _set_orders(team_a=20, team_b=10) sets display_order by attribute."""
+        for attr, value in orders.items():
+            Team.objects.filter(pk=getattr(self, attr).pk).update(display_order=value)
+
+    def _names_in_order(self):
+        return list(
+            Team.objects.filter(company=self.company)
+            .order_by("display_order", "name")
+            .values_list("name", flat=True)
+        )
+
+    def test_list_sorted_by_display_order(self):
+        self._set_orders(team_a=20, team_b=10)
+        self.client.force_login(self.admin)
+        data = self.client.get(self._list_url()).json()
+        self.assertEqual([t["name"] for t in data], ["Front", "Kitchen"])
+        self.assertEqual([t["position"] for t in data], [0, 1])
+
+    def test_list_ties_sort_by_name(self):
+        # Every existing company starts here: all display_order = 0.
+        self.client.force_login(self.admin)
+        data = self.client.get(self._list_url()).json()
+        self.assertEqual([t["name"] for t in data], ["Front", "Kitchen"])
+        self.assertEqual([t["position"] for t in data], [0, 1])
+
+    def test_list_team_admin_position_is_company_wide(self):
+        # Team admin only sees Kitchen, but its position is its index
+        # among ALL company teams, not among the visible ones.
+        self._set_orders(team_a=20, team_b=10)
+        self.client.force_login(self.team_admin_user)
+        data = self.client.get(self._list_url()).json()
+        self.assertEqual([(t["name"], t["position"]) for t in data], [("Kitchen", 1)])
+
+    def test_get_team_includes_position(self):
+        self._set_orders(team_a=20, team_b=10)
+        self.client.force_login(self.admin)
+        res = self.client.get(self._team_url(self.team_a.id))
+        self.assertEqual(res.json()["position"], 1)
+
+    def test_create_team_appends_to_end(self):
+        self._set_orders(team_a=10, team_b=20)
+        self.client.force_login(self.admin)
+        res = self._post(self._list_url(), {"name": "Bar"})
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.json()["position"], 2)
+        bar = Team.objects.get(company=self.company, name="Bar")
+        self.assertEqual(bar.display_order, 30)
+
+    def test_create_first_team_gets_ten(self):
+        Team.objects.filter(company=self.company).delete()
+        self.client.force_login(self.admin)
+        res = self._post(self._list_url(), {"name": "Bar"})
+        self.assertEqual(res.json()["position"], 0)
+        bar = Team.objects.get(company=self.company, name="Bar")
+        self.assertEqual(bar.display_order, 10)
+
+    def test_create_team_ignores_other_company_orders(self):
+        Team.objects.filter(pk=self.other_team.pk).update(display_order=500)
+        self._set_orders(team_a=10, team_b=20)
+        self.client.force_login(self.admin)
+        self._post(self._list_url(), {"name": "Bar"})
+        bar = Team.objects.get(company=self.company, name="Bar")
+        self.assertEqual(bar.display_order, 30)
+
+    def test_move_team_up(self):
+        self._set_orders(team_a=10, team_b=20)  # Kitchen, Front
+        self.client.force_login(self.admin)
+        res = self._patch(self._team_url(self.team_b.id), {"position": 0})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["position"], 0)
+        self.assertEqual(self._names_in_order(), ["Front", "Kitchen"])
+
+    def test_move_team_down(self):
+        self._set_orders(team_a=10, team_b=20)  # Kitchen, Front
+        self.client.force_login(self.admin)
+        res = self._patch(self._team_url(self.team_a.id), {"position": 1})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["position"], 1)
+        self.assertEqual(self._names_in_order(), ["Front", "Kitchen"])
+
+    def test_move_team_from_all_zero_state(self):
+        # Fresh company: Front, Kitchen tie at 0 and sort by name.
+        self.client.force_login(self.admin)
+        res = self._patch(self._team_url(self.team_a.id), {"position": 0})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self._names_in_order(), ["Kitchen", "Front"])
+        orders = list(
+            Team.objects.filter(company=self.company)
+            .order_by("display_order")
+            .values_list("name", "display_order")
+        )
+        self.assertEqual(orders, [("Kitchen", 10), ("Front", 20)])
+
+    def test_move_team_clamps_out_of_range_positions(self):
+        bar = _team(self.company, "Bar")
+        self._set_orders(team_a=10, team_b=20)
+        Team.objects.filter(pk=bar.pk).update(display_order=30)
+        self.client.force_login(self.admin)
+        self._patch(self._team_url(self.team_a.id), {"position": 999})
+        self.assertEqual(self._names_in_order(), ["Front", "Bar", "Kitchen"])
+        self._patch(self._team_url(bar.id), {"position": -5})
+        self.assertEqual(self._names_in_order(), ["Bar", "Front", "Kitchen"])
+
+    def test_move_team_renumbers_in_steps_of_ten(self):
+        bar = _team(self.company, "Bar")
+        self._set_orders(team_a=10, team_b=55)
+        Team.objects.filter(pk=bar.pk).update(display_order=90)  # gappy
+        self.client.force_login(self.admin)
+        self._patch(self._team_url(bar.id), {"position": 0})
+        orders = list(
+            Team.objects.filter(company=self.company)
+            .order_by("display_order")
+            .values_list("name", "display_order")
+        )
+        self.assertEqual(orders, [("Bar", 10), ("Kitchen", 20), ("Front", 30)])
+
+    def test_move_team_leaves_other_company_untouched(self):
+        Team.objects.filter(pk=self.other_team.pk).update(display_order=7)
+        self.client.force_login(self.admin)
+        self._patch(self._team_url(self.team_a.id), {"position": 0})
+        self.other_team.refresh_from_db()
+        self.assertEqual(self.other_team.display_order, 7)
+
+    def test_move_team_team_admin_403_and_writes_nothing(self):
+        self._set_orders(team_a=20, team_b=10)  # Kitchen is at position 1
+        self.client.force_login(self.team_admin_user)
+        res = self._patch(
+            self._team_url(self.team_a.id), {"name": "Hacked", "position": 0}
+        )
+        self.assertEqual(res.status_code, 403)
+        self.team_a.refresh_from_db()
+        self.assertEqual(self.team_a.name, "Kitchen")  # name not saved either
+        self.assertEqual(self.team_a.display_order, 20)
+        self.team_b.refresh_from_db()
+        self.assertEqual(self.team_b.display_order, 10)
+
+    def test_move_team_other_tenant_404(self):
+        self.client.force_login(self.admin)
+        res = self._patch(self._team_url(self.other_team.id), {"position": 0})
+        self.assertEqual(res.status_code, 404)
+
+    def test_update_name_only_keeps_flag(self):
+        Team.objects.filter(pk=self.team_a.pk).update(allow_member_view_all=True)
+        self.client.force_login(self.admin)
+        res = self._patch(self._team_url(self.team_a.id), {"name": "Galley"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["name"], "Galley")
+        self.assertTrue(res.json()["allow_member_view_all"])
+
+    def test_update_flag_only_keeps_name(self):
+        self.client.force_login(self.admin)
+        res = self._patch(
+            self._team_url(self.team_a.id), {"allow_member_view_all": True}
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["name"], "Kitchen")
+        self.assertTrue(res.json()["allow_member_view_all"])
+
+    def test_update_without_position_leaves_order_alone(self):
+        self._set_orders(team_a=20, team_b=10)
+        self.client.force_login(self.admin)
+        self._patch(self._team_url(self.team_a.id), {"name": "Galley"})
+        self.team_a.refresh_from_db()
+        self.team_b.refresh_from_db()
+        self.assertEqual(
+            (self.team_a.display_order, self.team_b.display_order), (20, 10)
+        )
