@@ -262,16 +262,3 @@ class QRCodeTests(TestCase):
         self.client.force_login(user)
         resp = self.client.get(reverse("qr_code"))
         self.assertEqual(resp.status_code, 403)
-
-
-@override_settings(CACHES=_LOCMEM_CACHES)
-class HomePrintButtonTests(TestCase):
-    def test_management_sees_print_button(self):
-        self.client.force_login(_make_manager("homeprint"))
-        resp = self.client.get(reverse("home"))
-        self.assertContains(resp, "print-modal")
-
-    def test_non_management_does_not_see_print_button(self):
-        self.client.force_login(make_staff_user("noprint"))
-        resp = self.client.get(reverse("home"))
-        self.assertNotContains(resp, "print-modal")

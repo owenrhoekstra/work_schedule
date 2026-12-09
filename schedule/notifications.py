@@ -57,7 +57,7 @@ def _login_url():
 
 
 def _schedule_url():
-    return f"{_BASE_URL}/schedule/home/"
+    return f"{_BASE_URL}/schedule/"
 
 
 def _try_send(**kwargs):

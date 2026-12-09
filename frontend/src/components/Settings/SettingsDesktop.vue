@@ -31,15 +31,6 @@ defineProps<{
         >
           {{ s.label }}
         </RouterLink>
-
-        <!-- TEMPORARY (remove in C10): Django settings still owns titles,
-             employees, deactivation, and welcome emails. Plain anchor = full page load. -->
-        <a
-          href="/schedule/settings/"
-          class="rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent lg:mt-4 lg:border-t lg:pt-4"
-        >
-          Legacy settings
-        </a>
       </nav>
     </aside>
 

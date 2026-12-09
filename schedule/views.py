@@ -2,22 +2,19 @@
 
 File layout, top to bottom:
 
-    1. Constants
-    2. Decorators
-    3. Parsing and formatting helpers
-    4. Week helpers
-    5. Pattern and cycle helpers
-    6. Employment helpers
-    7. Shift display helpers
-    8. Schedule building
-    9. Views — schedule
-    10. Views — employee page
-    11. Views — overrides
-    12. Views — settings
-    13. Views — print
+    1. Tenant helper
+    2. Pure helpers (labels, diffs, schedule building)
+    3. Views — SPA shell
+    4. Views — employee pages and pattern editing
+    5. Views — employee lifecycle (welcome, deactivate, cancel)
+    6. Views — print and QR
 
-Sections 3–8 are pure helpers: no request objects, no HTTP concerns.
-Sections 9–13 are the actual views.
+The home (schedule) and settings pages live in the Vue SPA and are
+served by the Ninja API. Everything left here is either the SPA shell,
+the remaining Django-rendered employee pages, or print/QR output.
+
+Sections 1–2 are helpers: no HTTP concerns beyond reading
+`request.company`. Sections 3–6 are the actual views.
 
 Branch 1 multi-tenancy: `_current_company(request)` is the single
 seam every read query and write path filters on. Today it returns
@@ -30,19 +27,15 @@ new rows. See docs/MULTI-TENANCY.md for the plan.
 import io
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
-from urllib.parse import urlparse
 
 import qrcode
 import qrcode.image.svg
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
-from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.db.models import Q
-from django.http import Http404, HttpResponse
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -59,11 +52,9 @@ from .models import (
     Company,
     DayOverride,
     Employee,
-    EmploymentPeriod,
     Shift,
     ShiftOverride,
     ShiftPattern,
-    Title,
 )
 from .scheduling import (
     DAY_LABELS_FULL,
@@ -72,7 +63,6 @@ from .scheduling import (
     MAX_PRINT_WEEKS,
     WEEK_LABELS,
     _cycle_offset,
-    _earliest_week,
     _employed_dates,
     _employees_for_week,
     _format_duration,
@@ -86,17 +76,10 @@ from .scheduling import (
     _week_start,
     _week_title_for,
 )
-from .selectors import current_pattern_context
-from .services import OverrideError, apply_override
+from .selectors import _default_team_assignment, current_pattern_context
 
 # ---------------------------------------------------------------------------
-# 1. Constants
-# ---------------------------------------------------------------------------
-
-# Moved to schedule/scheduling.py in Commit 6a. Imported above.
-
-# ---------------------------------------------------------------------------
-# 2. Decorators and tenant helpers
+# 1. Tenant helper
 # ---------------------------------------------------------------------------
 
 
@@ -116,16 +99,18 @@ def _current_company(request):
 
 
 # ---------------------------------------------------------------------------
-# 3. Parsing and formatting helpers
+# 2. Pure helpers
 # ---------------------------------------------------------------------------
 
-# Moved to schedule/scheduling.py in Commit 6a. Imported above.
 
-# ---------------------------------------------------------------------------
-# 4. Week helpers
-# ---------------------------------------------------------------------------
+def _app_home_url():
+    """Landing URL inside the Vue SPA.
 
-# Moved to schedule/scheduling.py in Commit 6a. Imported above.
+    Resolved through the view callable so it doesn't depend on the URL
+    name. Used where a redirect used to target the old Django home or
+    settings pages.
+    """
+    return reverse(schedule_spa)
 
 
 def _week_range_label(weeks):
@@ -142,30 +127,6 @@ def _week_range_label(weeks):
     last_title = weeks[-1]["week_title"]
     last_short = last_title.removeprefix("Week of ")
     return f"{first_title} – {last_short}"
-
-
-def _parse_week_param(request):
-    """Read ?week=YYYY-MM-DD and return that week's Monday, or None."""
-    raw = request.GET.get("week", "").strip()
-    if not raw:
-        return None
-    try:
-        d = date.fromisoformat(raw)
-    except ValueError:
-        return None
-    return _week_start(d)
-
-
-def _home_url_for(date_):
-    """Redirect to home, scrolled to the week containing date_."""
-    return f"{reverse('home')}?week={_week_start(date_).isoformat()}"
-
-
-# ---------------------------------------------------------------------------
-# 5. Pattern and cycle helpers
-# ---------------------------------------------------------------------------
-
-# Moved to schedule/scheduling.py in Commit 6a. Imported above.
 
 
 def _calendar_aligned_shifts(employee, effective_from, cycle_weeks):
@@ -189,59 +150,6 @@ def _calendar_aligned_shifts(employee, effective_from, cycle_weeks):
             if s.week_offset == source_offset:
                 baseline[(target_offset, s.day)] = s
     return baseline
-
-
-def _home_context(week_start, company):
-    """Build the shared context for the home page."""
-    current_week = _week_start(timezone.localdate())
-    rows, day_headers = _build_schedule_rows(week_start, company)
-    min_week = _earliest_week(company)
-
-    return {
-        "rows": rows,
-        "day_headers": day_headers,
-        "week_start": week_start,
-        "week_title": _week_title_for(week_start),
-        "prev_week": week_start - timedelta(days=7),
-        "next_week": week_start + timedelta(days=7),
-        "is_current_week": week_start == current_week,
-        "can_go_back": min_week is None or week_start > min_week,
-    }
-
-
-# ---------------------------------------------------------------------------
-# 6. Employment helpers
-# ---------------------------------------------------------------------------
-
-# Moved to schedule/scheduling.py in Commit 6a. Imported above.
-
-# ---------------------------------------------------------------------------
-# 7. Shift display helpers
-# ---------------------------------------------------------------------------
-
-# Moved to schedule/scheduling.py in Commit 6a. Imported above.
-
-
-def _new_week_details(pattern, old_cycle, new_cycle):
-    """Rows for weeks that become active when the cycle length grows.
-
-    Reads from the freshly saved pattern so the manager sees whatever
-    they put in the new weeks. Empty weeks show OFF.
-    """
-    if new_cycle <= old_cycle:
-        return []
-    shifts_by_key = {(s.week_offset, s.day): s for s in pattern.shifts.all()}
-    weeks = []
-    for offset in range(old_cycle, new_cycle):
-        rows = [
-            {
-                "day": DAY_LABELS_FULL[day],
-                "time": _shift_display(shifts_by_key.get((offset, day))) or "OFF",
-            }
-            for day in DAYS
-        ]
-        weeks.append({"label": f"Week {WEEK_LABELS[offset]}", "rows": rows})
-    return weeks
 
 
 def _diff_pattern_shifts(old_shifts, new_shifts, cycle_weeks):
@@ -298,13 +206,6 @@ def _new_week_details(pattern, old_cycle, new_cycle):
     return weeks
 
 
-# ---------------------------------------------------------------------------
-# 8. Schedule building
-# ---------------------------------------------------------------------------
-
-# Moved to schedule/scheduling.py in Commit 6a. Imported above.
-
-
 def _build_schedule_rows(week_start, company, employee_pk=None):
     """Build the render-ready rows and day headers for one week.
 
@@ -324,8 +225,6 @@ def _build_schedule_rows(week_start, company, employee_pk=None):
     is N queries per week down to 1.
 
     When `employee_pk` is given, only that employee's row is built.
-    Used by the HTMX override path to render a single updated row
-    without walking the whole roster.
 
     `company` scopes both the employee fetch and the day-override
     fetch. Employee-scoped ShiftOverride queries add a redundant
@@ -481,25 +380,8 @@ def _build_schedule_rows(week_start, company, employee_pk=None):
 
 
 # ---------------------------------------------------------------------------
-# 9. Views — schedule
+# 3. Views — SPA shell
 # ---------------------------------------------------------------------------
-
-
-@login_required
-@permission_required("schedule.view_shift", raise_exception=True)
-def home(request):
-    """Render the week view for the given (or current) week.
-
-    `employee_form` is AND-gated: Management AND add_employee. The
-    view itself stays permission-only — reading the schedule doesn't
-    require Management.
-    """
-    company = _current_company(request)
-    week_start = _parse_week_param(request) or _week_start(timezone.localdate())
-    context = _home_context(week_start, company)
-    if request.is_company_admin and request.user.has_perm("schedule.add_employee"):
-        context["employee_form"] = EmployeeForm(company=company)
-    return render(request, "schedule/home.html", context)
 
 
 @login_required
@@ -514,182 +396,32 @@ def app_spa(request):
 
 
 def _render_spa(request):
-    """Vue shell for the schedule.
+    """Vue shell for the app.
 
     Serves the SPA mount point; the SPA fetches everything else from
-    /api/v1/me/ and /api/v1/schedule/week/. Gated on view_shift only
-    (same as the Django home view it shadows): scope selection and
+    /api/v1/me/ and /api/v1/schedule/week/. Scope selection and
     admin-only UI are driven by available_scopes from /me/, so an
     employee with only "me" scope sees their own week in this shell
     without needing a separate employee route.
 
-    Django's /schedule/home/ stays alive in parallel — nothing in the
-    Vue UI links to it. It will be deleted once the Vue schedule has
-    been verified on staging.
+    Queued Django messages are drained here and handed to the SPA as
+    JSON, so a manager landing on /schedule/ after a deactivation /
+    cancel-deactivation redirect sees the outcome as a toast instead
+    of having the message surface on a later, unrelated Django page.
     """
-    return render(request, "schedule/schedule_spa.html")
-
-
-@login_required
-@company_admin_required
-@permission_required("schedule.add_employee", raise_exception=True)
-@permission_required("schedule.view_shift", raise_exception=True)
-def add_employee(request):
-    """Create a new employee from the modal form on the home page.
-
-    If a matching User account already exists (by email) and isn't
-    linked to another Employee *in this company*, link it
-    automatically. Optionally send a welcome email when `notify` is
-    set.
-
-    Responds two ways:
-
-    - Plain POST → redirect to home (full page reload).
-    - HTMX POST → swap the schedule table on success; swap just the
-      form back into the modal on validation failure so the dialog
-      stays open with errors and the user's input preserved. When the
-      HTMX request comes from the settings page there is no schedule
-      table to swap, so success replies 204 + HX-Refresh instead.
-
-    The user's viewed week is preserved across both response paths.
-    The form carries a hidden `week` field seeded from the schedule
-    table on the current page, so an employee added while viewing a
-    past or future week lands back on that same week rather than
-    jumping to the current one.
-    """
-    is_htmx = request.headers.get("HX-Request") == "true"
-    company = _current_company(request)
-
-    # Resolve the viewed week from the hidden form field, falling back
-    # to the current week if missing or unparseable.
-    viewed_week = None
-    if request.method == "POST":
-        raw_week = request.POST.get("week", "").strip()
-        if raw_week:
-            try:
-                viewed_week = _week_start(date.fromisoformat(raw_week))
-            except ValueError:
-                viewed_week = None
-    if viewed_week is None:
-        viewed_week = _week_start(timezone.localdate())
-
-    if request.method == "POST":
-        form = EmployeeForm(request.POST, company=company)
-        if form.is_valid():
-            with transaction.atomic():
-                employee = form.save(commit=False)
-                employee.company = company
-
-                matching_user = User.objects.filter(
-                    email__iexact=employee.email
-                ).first()
-                if (
-                    matching_user
-                    and not Employee.objects.filter(
-                        user=matching_user, company=company
-                    ).exists()
-                ):
-                    employee.user = matching_user
-
-                employee.save()
-
-            if request.POST.get("notify"):
-                ok, error = notifications.send_welcome_email(employee)
-                if ok:
-                    messages.success(
-                        request,
-                        f"{employee} added. Welcome email sent to {employee.email}.",
-                    )
-                else:
-                    messages.warning(
-                        request,
-                        f"{employee} added, but the email failed: {error}",
-                    )
-            else:
-                messages.success(request, f"{employee} added.")
-
-            if is_htmx:
-                # Added from the settings page: there is no schedule
-                # table to swap into, so tell htmx to reload the page.
-                # Messages are left unconsumed so they show after the
-                # reload.
-                current_path = urlparse(request.headers.get("HX-Current-URL", "")).path
-                if current_path == reverse("settings_home"):
-                    response = HttpResponse(status=204)
-                    response["HX-Refresh"] = "true"
-                    return response
-
-                rows, day_headers = _build_schedule_rows(viewed_week, company)
-
-                # Render the table (primary swap target) and the
-                # messages container (out-of-band swap). HTMX takes
-                # the first non-oob element as the primary response
-                # and processes the rest as oob swaps.
-                table_html = render_to_string(
-                    "schedule/partials/_schedule_table.html",
-                    {"rows": rows, "day_headers": day_headers},
-                    request=request,
-                )
-                messages_html = render_to_string(
-                    "partials/_messages.html",
-                    {"hx_oob": True},
-                    request=request,
-                )
-                return HttpResponse(table_html + messages_html)
-
-            # Plain POST: land on the same week the user was viewing.
-            return redirect(f"{reverse('home')}?week={viewed_week.isoformat()}")
-
-        # Form invalid. HTMX path: swap the form back into the dialog
-        # as innerHTML so the modal stays open. Pass week_start so the
-        # hidden field survives the round trip.
-        if is_htmx:
-            response = render(
-                request,
-                "schedule/modals/_add_employee_form.html",
-                {
-                    "employee_form": form,
-                    "week_start": viewed_week,
-                },
-            )
-            response["HX-Retarget"] = "#add-employee-modal"
-            response["HX-Reswap"] = "innerHTML"
-            return response
-    else:
-        form = EmployeeForm(company=company)
-
-    context = _home_context(viewed_week, company)
-    context["employee_form"] = form
-    context["show_add_employee_modal"] = True
-    return render(request, "schedule/home.html", context)
+    django_messages = [
+        {"level": m.level_tag, "text": str(m)} for m in messages.get_messages(request)
+    ]
+    return render(
+        request,
+        "schedule/schedule_spa.html",
+        {"django_messages": django_messages},
+    )
 
 
 # ---------------------------------------------------------------------------
-# 10. Views — employee page
+# 4. Views — employee pages and pattern editing
 # ---------------------------------------------------------------------------
-
-
-def _build_default_weeks(pattern):
-    """Assemble the week/row structure for the defaults editor."""
-    shifts_by_key = {(s.week_offset, s.day): s for s in pattern.shifts.all()}
-    weeks = []
-    for week_offset in range(MAX_CYCLE_WEEKS):
-        rows = [
-            {
-                "day": day,
-                "label": DAY_LABELS_FULL[day],
-                "shift": shifts_by_key.get((week_offset, day)),
-            }
-            for day in DAYS
-        ]
-        weeks.append(
-            {
-                "offset": week_offset,
-                "label": WEEK_LABELS[week_offset],
-                "rows": rows,
-            }
-        )
-    return weeks
 
 
 def _employee_page_context(request, employee):
@@ -730,8 +462,6 @@ def _employee_page_context(request, employee):
                 "last_week_end": (last_week + timedelta(days=6) if last_week else None),
             }
         )
-
-    from .selectors import _default_team_assignment
 
     default_team = _default_team_assignment(employee)
 
@@ -1950,195 +1680,8 @@ def delete_pattern(request, pk):
 
 
 # ---------------------------------------------------------------------------
-# 11. Views — overrides
+# 5. Views — employee lifecycle
 # ---------------------------------------------------------------------------
-
-
-@login_required
-@permission_required("schedule.view_shift", raise_exception=True)
-@require_POST
-def set_override(request, employee_pk, date_iso):
-    """Create, update, or clear a per-day shift override.
-
-    Delegates the mutation to services.apply_override (shared with the
-    Ninja API endpoint); this view keeps the HTMX/redirect response
-    shapes and the authz preamble.
-
-    Authz:
-    - view_shift (decorator)
-    - is_company_admin (in-body; matches the sibling override views)
-    - per-action shift perm: delete for "off"/"reset", add for "save"
-
-    Responds:
-    - HTMX save success → updated row + oob messages
-    - HTMX validation error → retarget into #override-error
-    - Plain POST → flash + redirect back to the week view
-    """
-    if not getattr(request, "is_company_admin", False):
-        raise PermissionDenied
-
-    company = _current_company(request)
-    action = request.POST.get("action")
-    is_htmx = request.headers.get("HX-Request") == "true"
-
-    if action in ("off", "reset"):
-        if not request.user.has_perm("schedule.delete_shift"):
-            raise PermissionDenied
-    else:
-        if not request.user.has_perm("schedule.add_shift"):
-            raise PermissionDenied
-
-    today = timezone.localdate()
-    employee = get_object_or_404(
-        Employee.objects.filter(
-            company=company,
-            last_day__isnull=True,
-        )
-        | Employee.objects.filter(
-            company=company,
-            last_day__gte=today,
-        ),
-        pk=employee_pk,
-    )
-    try:
-        override_date = date.fromisoformat(date_iso)
-    except ValueError:
-        raise Http404
-
-    back = _home_url_for(override_date)
-
-    try:
-        result = apply_override(
-            employee=employee,
-            override_date=override_date,
-            action=action,
-            start_str=request.POST.get("start_time"),
-            end_str=request.POST.get("end_time"),
-            notify=bool(request.POST.get("notify")),
-        )
-    except OverrideError as exc:
-        if is_htmx:
-            response = HttpResponse(str(exc))
-            response["HX-Retarget"] = "#override-error"
-            response["HX-Reswap"] = "innerHTML"
-            return response
-        messages.error(request, str(exc))
-        return redirect(back)
-
-    # Notify outcome messages. Only surface when the caller asked to
-    # notify AND the service returned a result — a no-op save with
-    # notify=True produces neither, matching the pre-refactor behavior.
-    if result.notification_sent:
-        messages.success(request, f"Notification sent to {employee.email}.")
-    elif result.notification_error:
-        messages.warning(request, result.notification_error)
-
-    if is_htmx:
-        week_start = _week_start(override_date)
-        rows, _ = _build_schedule_rows(week_start, company, employee_pk=employee.pk)
-        if rows:
-            row_html = render_to_string(
-                "schedule/partials/_schedule_row.html",
-                {
-                    "row": rows[0],
-                    "is_company_admin": getattr(request, "is_company_admin", False),
-                },
-                request=request,
-            )
-            messages_html = render_to_string(
-                "partials/_messages.html",
-                {"hx_oob": True},
-                request=request,
-            )
-            return HttpResponse(row_html + messages_html)
-        return HttpResponse(status=204)
-
-    return redirect(back)
-
-
-@login_required
-@company_admin_required
-@permission_required("schedule.change_shift", raise_exception=True)
-@permission_required("schedule.view_shift", raise_exception=True)
-@require_POST
-def set_day_override(request, date_iso):
-    """Mark a whole date as Closed or Holiday, or clear that status."""
-    company = _current_company(request)
-    try:
-        d = date.fromisoformat(date_iso)
-    except ValueError:
-        raise Http404
-
-    action = request.POST.get("action")
-    back = _home_url_for(d)
-
-    if action == "clear":
-        DayOverride.objects.filter(date=d, company=company).delete()
-    elif action in ("closed", "holiday"):
-        DayOverride.objects.update_or_create(
-            date=d, company=company, defaults={"status": action}
-        )
-
-    # HTMX path: return the updated schedule table so the swap replaces
-    # every affected cell for this date. A day override affects the
-    # whole column plus the day header, so swapping the table is
-    # simpler and cheaper to reason about than tracking N+1 out-of-
-    # band swaps.
-    if request.headers.get("HX-Request") == "true":
-        week_start = _week_start(d)
-        rows, day_headers = _build_schedule_rows(week_start, company)
-        return render(
-            request,
-            "schedule/partials/_schedule_table.html",
-            {
-                "rows": rows,
-                "day_headers": day_headers,
-            },
-        )
-
-    return redirect(back)
-
-
-# ---------------------------------------------------------------------------
-# 12. Views — settings
-# ---------------------------------------------------------------------------
-
-
-@login_required
-@company_admin_required
-@permission_required("schedule.view_employee", raise_exception=True)
-def settings_home(request):
-    """Management landing page: active employees, former employees,
-    titles, and roles."""
-    company = _current_company(request)
-    today = timezone.localdate()
-
-    active_employees = (
-        Employee.objects.filter(company=company)
-        .filter(Q(last_day__isnull=True) | Q(last_day__gte=today))
-        .select_related("title")
-        .order_by("created_at")
-    )
-
-    former_employees = (
-        Employee.objects.filter(company=company, last_day__lt=today)
-        .select_related("title")
-        .order_by("-last_day")
-    )
-
-    context = {
-        "employees": active_employees,
-        "former_employees": former_employees,
-        "former_count": former_employees.count(),
-        "titles": Title.objects.filter(company=company),
-        "today": today,
-    }
-
-    if request.is_company_admin and request.user.has_perm("schedule.add_employee"):
-        context["employee_form"] = EmployeeForm(company=company)
-        context["week_start"] = _week_start(timezone.localdate())
-
-    return render(request, "schedule/settings.html", context)
 
 
 @login_required
@@ -2148,11 +1691,8 @@ def settings_home(request):
 def send_welcome(request, pk):
     """Send the welcome email for an employee, respecting the cooldown.
 
-    Redirect target is controlled by the POST body's `next` field:
-    "employee_defaults" → the employee's reading page (used when the
-    button appears in the reading-page footer); anything else
-    (default) → settings_home (used when the button appears in the
-    settings employee list).
+    Always redirects back to the employee's reading page; the only
+    remaining entry point is its footer button.
     """
     company = _current_company(request)
     employee = get_object_or_404(Employee, pk=pk, is_active=True, company=company)
@@ -2162,9 +1702,7 @@ def send_welcome(request, pk):
     else:
         messages.error(request, error)
 
-    if request.POST.get("next") == "employee_defaults":
-        return redirect("employee_defaults", pk=employee.pk)
-    return redirect("settings_home")
+    return redirect("employee_defaults", pk=employee.pk)
 
 
 @login_required
@@ -2188,15 +1726,15 @@ def settings_deactivate_employee(request, pk):
 
     Redirect target is controlled by the POST body's `next` field:
     "employee_defaults" → the employee's reading page; anything else
-    (default) → settings_home. On immediate deactivation (last_day in
+    (default) → the SPA home. On immediate deactivation (last_day in
     the past), the reading page would 404 — its filter excludes
-    employees with last_day < today — so we fall back to settings_home
+    employees with last_day < today — so we fall back to the SPA home
     regardless of `next` in that case.
     """
     company = _current_company(request)
     employee = get_object_or_404(Employee, pk=pk, company=company)
 
-    next_target = request.POST.get("next", "settings_home")
+    next_target = request.POST.get("next")
 
     raw = request.POST.get("last_day", "").strip()
     if raw:
@@ -2207,7 +1745,7 @@ def settings_deactivate_employee(request, pk):
             fallback = (
                 reverse("employee_defaults", args=[employee.pk])
                 if next_target == "employee_defaults"
-                else reverse("settings_home")
+                else _app_home_url()
             )
             return redirect(fallback)
     else:
@@ -2217,11 +1755,11 @@ def settings_deactivate_employee(request, pk):
     is_immediate = last_day < today
 
     if is_immediate:
-        redirect_url = reverse("settings_home")
+        redirect_url = _app_home_url()
     elif next_target == "employee_defaults":
         redirect_url = reverse("employee_defaults", args=[employee.pk])
     else:
-        redirect_url = reverse("settings_home")
+        redirect_url = _app_home_url()
 
     with transaction.atomic():
         employee.is_active = False
@@ -2272,18 +1810,18 @@ def settings_cancel_deactivation(request, pk):
     Redirect target is controlled by the POST body's `next` field:
     "employee_details" → the employee's details page;
     "employee_defaults" → the employee's reading page;
-    anything else (default) → settings_home.
+    anything else (default) → the SPA home.
     """
     company = _current_company(request)
     employee = get_object_or_404(Employee, pk=pk, company=company)
 
-    next_target = request.POST.get("next", "settings_home")
+    next_target = request.POST.get("next")
     if next_target == "employee_details":
         redirect_url = reverse("employee_details", args=[employee.pk])
     elif next_target == "employee_defaults":
         redirect_url = reverse("employee_defaults", args=[employee.pk])
     else:
-        redirect_url = reverse("settings_home")
+        redirect_url = _app_home_url()
 
     with transaction.atomic():
         current = (
@@ -2311,122 +1849,8 @@ def settings_cancel_deactivation(request, pk):
     return redirect(redirect_url)
 
 
-@login_required
-@company_admin_required
-@permission_required("schedule.change_employee", raise_exception=True)
-@require_POST
-def settings_reactivate_employee(request, pk):
-    """Reactivate a former employee as of a chosen date.
-
-    Opens a new EmploymentPeriod starting on that date. The employee's
-    previous patterns are preserved; the schedule picks up the most
-    recent pattern as of the reactivation week.
-
-    Restores the shared User account only if it was deactivated as a
-    consequence of employment ending (see settings_cancel_deactivation
-    for the reasoning).
-    """
-    company = _current_company(request)
-    employee = get_object_or_404(Employee, pk=pk, company=company)
-
-    raw = request.POST.get("reactivation_date", "").strip()
-    if raw:
-        try:
-            effective = date.fromisoformat(raw)
-        except ValueError:
-            messages.error(request, "Please pick a valid date.")
-            return redirect("settings_home")
-    else:
-        effective = timezone.localdate()
-
-    with transaction.atomic():
-        EmploymentPeriod.objects.create(
-            employee=employee,
-            start_date=effective,
-            end_date=None,
-        )
-
-        employee.is_active = True
-        employee.last_day = None
-        employee.save(update_fields=["is_active", "last_day"])
-
-        if employee.user and not employee.user.is_active:
-            if viable_memberships(employee.user):
-                employee.user.is_active = True
-                employee.user.save(update_fields=["is_active"])
-
-    if request.POST.get("notify"):
-        ok, error = notifications.send_welcome_email(employee)
-        if ok:
-            messages.success(
-                request,
-                f"{employee} reactivated as of {effective}. "
-                f"Welcome email sent to {employee.email}.",
-            )
-        else:
-            messages.warning(
-                request,
-                f"{employee} reactivated as of {effective}, "
-                f"but the email failed: {error}",
-            )
-    else:
-        messages.success(request, f"{employee} reactivated as of {effective}.")
-
-    return redirect("settings_home")
-
-
-@login_required
-@company_admin_required
-@permission_required("schedule.add_title", raise_exception=True)
-@require_POST
-def settings_add_title(request):
-    """Create a new title. Empty names are ignored."""
-    company = _current_company(request)
-    name = request.POST.get("name", "").strip()
-    if name:
-        Title.objects.get_or_create(name=name, company=company)
-    return redirect("settings_home")
-
-
-@login_required
-@company_admin_required
-@permission_required("schedule.delete_title", raise_exception=True)
-@require_POST
-def settings_delete_title(request, pk):
-    """Delete a title by ID."""
-    company = _current_company(request)
-    Title.objects.filter(pk=pk, company=company).delete()
-    return redirect("settings_home")
-
-
-@login_required
-@company_admin_required
-@require_POST
-def settings_add_role(request):
-    """Stub — Role model removed in Branch A. URL kept so the
-    deprecated settings template renders; real management moves to
-    the Vue settings surface (Branch C)."""
-    return redirect("settings_home")
-
-
-@login_required
-@company_admin_required
-@require_POST
-def settings_delete_role(request, pk):
-    """Stub — see settings_add_role."""
-    return redirect("settings_home")
-
-
-@login_required
-@company_admin_required
-@require_POST
-def settings_move_role(request, pk, direction):
-    """Stub — see settings_add_role."""
-    return redirect("settings_home")
-
-
 # ---------------------------------------------------------------------------
-# 13. Views — print
+# 6. Views — print and QR
 # ---------------------------------------------------------------------------
 
 

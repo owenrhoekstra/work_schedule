@@ -10,8 +10,8 @@ from .factories import (
     make_company,
     make_employee,
     make_management_user,
-    make_team_role,
     make_staff_user,
+    make_team_role,
 )
 
 _LOCMEM_CACHES = {
@@ -50,7 +50,7 @@ class EmployeeDeactivationMiddlewareTests(TestCase):
         employee.save()
 
         login_as(self.client, user, company)
-        resp = self.client.get(reverse("home"))
+        resp = self.client.get(reverse("schedule_spa"))
 
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(resp.url, reverse("company_picker"))
@@ -62,21 +62,21 @@ class EmployeeDeactivationMiddlewareTests(TestCase):
     def test_today_is_still_allowed(self):
         user, _ = self._make_emp_with_user(timezone.localdate())
         self.client.force_login(user)
-        self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("schedule_spa")).status_code, 200)
 
     def test_future_last_day_allowed(self):
         user, _ = self._make_emp_with_user(timezone.localdate() + timedelta(days=30))
         self.client.force_login(user)
-        self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("schedule_spa")).status_code, 200)
 
     def test_user_without_employee_passes_through(self):
         user = make_staff_user("noemployee")
         self.client.force_login(user)
-        self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("schedule_spa")).status_code, 200)
 
     def test_anonymous_untouched(self):
         # Anonymous should redirect to login via @login_required, not the middleware
-        resp = self.client.get(reverse("home"))
+        resp = self.client.get(reverse("schedule_spa"))
         self.assertEqual(resp.status_code, 302)
 
 
@@ -180,7 +180,7 @@ class HTMXLoginRedirectMiddlewareTests(TestCase):
         employee.save()
 
         login_as(self.client, user, company)
-        resp = self.client.get(reverse("home"), HTTP_HX_REQUEST="true")
+        resp = self.client.get(reverse("schedule_spa"), HTTP_HX_REQUEST="true")
 
         self.assertEqual(resp.status_code, 204)
         self.assertEqual(resp["HX-Redirect"], reverse("company_picker"))

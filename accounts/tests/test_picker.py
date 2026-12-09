@@ -111,7 +111,7 @@ class TenantEnforcementTests(TestCase):
     def test_tenanted_path_without_company_redirects_to_picker(self):
         user = _make_user("enforced")
         self.client.force_login(user)
-        resp = self.client.get(reverse("home"))
+        resp = self.client.get(reverse("schedule_spa"))
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(resp.url, reverse("company_picker"))
 
@@ -124,7 +124,7 @@ class TenantEnforcementTests(TestCase):
             user=user, company=company, role="member", status="active"
         )
         login_as(self.client, user, company)
-        resp = self.client.get(reverse("home"))
+        resp = self.client.get(reverse("schedule_spa"))
         # home requires schedule.view_shift which this user lacks.
         # What matters: not redirected to picker (has a viable company).
         self.assertEqual(resp.status_code, 403)
@@ -139,7 +139,7 @@ class TenantEnforcementTests(TestCase):
         user = _make_user("admin", is_staff=True)
         make_company()
         self.client.force_login(user)
-        resp = self.client.get(reverse("home"))
+        resp = self.client.get(reverse("schedule_spa"))
         self.assertNotEqual(resp.status_code, 302)
 
 
