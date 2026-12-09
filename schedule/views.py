@@ -403,8 +403,20 @@ def _render_spa(request):
     admin-only UI are driven by available_scopes from /me/, so an
     employee with only "me" scope sees their own week in this shell
     without needing a separate employee route.
+
+    Queued Django messages are drained here and handed to the SPA as
+    JSON, so a manager landing on /schedule/ after a deactivation /
+    cancel-deactivation redirect sees the outcome as a toast instead
+    of having the message surface on a later, unrelated Django page.
     """
-    return render(request, "schedule/schedule_spa.html")
+    django_messages = [
+        {"level": m.level_tag, "text": str(m)} for m in messages.get_messages(request)
+    ]
+    return render(
+        request,
+        "schedule/schedule_spa.html",
+        {"django_messages": django_messages},
+    )
 
 
 # ---------------------------------------------------------------------------

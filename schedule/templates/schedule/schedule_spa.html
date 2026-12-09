@@ -9,6 +9,7 @@
             href="{% static 'favicon.svg' %}"
         />
         <meta name="csrf-token" content="{{ csrf_token }}" />
+        {{ django_messages|json_script:"django-messages" }}
         <title>Schedule — {{ app_name }}</title>
         <script>
             const t = localStorage.getItem("theme");
