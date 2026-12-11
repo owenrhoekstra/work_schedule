@@ -406,6 +406,13 @@ class EmploymentPeriod(models.Model):
 
     class Meta:
         ordering = ["start_date"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["employee"],
+                condition=models.Q(end_date__isnull=True),
+                name="unique_open_period_per_employee",
+            )
+        ]
 
     def save(self, *args, **kwargs):
         if self.employee_id:

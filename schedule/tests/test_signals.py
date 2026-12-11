@@ -1,5 +1,6 @@
 from datetime import date
 
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from schedule.models import EmploymentPeriod
@@ -30,10 +31,20 @@ class EmploymentPeriodSignalTests(TestCase):
         emp.save()
         self.assertEqual(emp.periods.count(), 1)
 
-    def test_manually_created_period_is_not_duplicated_on_save(self):
+    def test_resave_does_not_create_another_period(self):
         emp = make_employee()
+        # Close the signal's period so a second open one is legal.
+        emp.periods.update(end_date=date(2029, 12, 31))
         EmploymentPeriod.objects.create(
             employee=emp, start_date=date(2030, 1, 1), end_date=None
         )
         emp.save()
         self.assertEqual(emp.periods.count(), 2)
+
+    def test_second_open_period_is_rejected(self):
+        emp = make_employee()  # signal already created one open period
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            EmploymentPeriod.objects.create(
+                employee=emp, start_date=date(2030, 1, 1), end_date=None
+            )
+        self.assertEqual(emp.periods.filter(end_date__isnull=True).count(), 1)

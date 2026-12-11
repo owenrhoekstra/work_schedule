@@ -177,6 +177,7 @@ def _employees_for_week(week_start, company):
     week_end = week_start + timedelta(days=5)
     return (
         Employee.objects.filter(company=company)
+        .filter(Q(last_day__isnull=True) | Q(last_day__gte=week_start))
         .filter(
             Q(periods__start_date__lte=week_end)
             & (Q(periods__end_date__isnull=True) | Q(periods__end_date__gt=week_start))
