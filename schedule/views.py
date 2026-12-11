@@ -1766,10 +1766,9 @@ def settings_deactivate_employee(request, pk):
         employee.last_day = last_day
         employee.save(update_fields=["is_active", "last_day"])
 
-        current = employee.periods.filter(end_date__isnull=True).first()
-        if current:
-            current.end_date = last_day + timedelta(days=1)
-            current.save(update_fields=["end_date"])
+        employee.periods.filter(end_date__isnull=True).update(
+            end_date=last_day + timedelta(days=1)
+        )
 
         # Only deactivate the shared User account if this was their
         # last viable company. `viable_memberships` reads current DB

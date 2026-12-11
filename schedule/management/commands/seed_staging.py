@@ -42,7 +42,6 @@ from schedule.models import (
     DayOverride,
     Employee,
     EmployeeTeam,
-    EmploymentPeriod,
     Shift,
     ShiftOverride,
     ShiftPattern,
@@ -163,7 +162,7 @@ class Command(BaseCommand):
 
     def _user(self, email, first, last):
         user, created = User.objects.get_or_create(
-            username = email.split("@")[0],
+            username=email.split("@")[0],
             defaults={"email": email, "first_name": first, "last_name": last},
         )
         if created:
@@ -269,12 +268,6 @@ class Command(BaseCommand):
                 "title": title,
             },
         )
-        if created:
-            EmploymentPeriod.objects.create(
-                employee=emp,
-                start_date=start_date,
-                end_date=last_day + timedelta(days=1) if last_day else None,
-            )
         return emp, created
 
     def _link(self, employee, team, role=None, is_default=True, valid_to=None):
