@@ -1,13 +1,45 @@
 """Tests for /api/v1/employees/ and /api/v1/employees/options/."""
 
+"""Tests for employee reactivation (service + API).
+
+Service tests call services.reactivate_employee directly. API tests assume
+the router is mounted at /api/v1/employees/ and that a user with a single
+active membership auto-resolves request.company (TenantMiddleware); if your
+suite has a helper that pins the session company, use it in `_post`.
+"""
+
+import json
 from datetime import date, timedelta
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from schedule.models import Company, CompanyMembership, Employee, Title
+from schedule import services
+from schedule.errors import FieldError, RuleError
+from schedule.models import (
+    Company,
+    CompanyMembership,
+    Employee,
+    EmployeeTeam,
+    EmploymentPeriod,
+    ShiftPattern,
+    Title,
+)
 from schedule.tests.factories import make_manager_user
+
+from .factories import (
+    make_company,
+    make_employee,
+    make_management_user,
+    make_team,
+    make_team_role,
+    make_viewer_user,
+)
+
+_LOCMEM_CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+}
 
 
 def _company(name, slug):
@@ -35,6 +67,10 @@ def _emp(company, email, *, first="Test", last="User", last_day=None, active=Tru
         last_day=last_day,
         is_active=active,
     )
+
+
+def _monday(d):
+    return d - timedelta(days=d.weekday())
 
 
 class EmployeeApiTests(TestCase):
@@ -375,3 +411,334 @@ class EmployeeApiTests(TestCase):
             }
         )
         self.assertEqual(res.status_code, 403)
+
+
+class ReactivateBase(TestCase):
+    def setUp(self):
+        self.company = make_company()
+        self.today = timezone.localdate()
+        self.hired = self.today - timedelta(days=200)
+        self.last_day = self.today - timedelta(days=20)
+
+    def make_former(self, email="former@example.com", **kwargs):
+        """An employee as settings_deactivate_employee leaves them."""
+        emp = make_employee(
+            email=email, company=self.company, start_date=self.hired, **kwargs
+        )
+        emp.is_active = False
+        emp.last_day = self.last_day
+        emp.save(update_fields=["is_active", "last_day"])
+        emp.periods.filter(end_date__isnull=True).update(
+            end_date=self.last_day + timedelta(days=1)
+        )
+        return emp
+
+    def reactivate(self, emp, **kw):
+        kw.setdefault("start_date", self.today)
+        kw.setdefault("resume_pattern", True)
+        kw.setdefault("keep_teams", True)
+        return services.reactivate_employee(emp, **kw)
+
+
+@override_settings(CACHES=_LOCMEM_CACHES)
+class ReactivateServiceTests(ReactivateBase):
+    # -- core ---------------------------------------------------------------
+
+    def test_opens_new_period_and_clears_last_day(self):
+        emp = self.make_former()
+        self.reactivate(emp)
+        emp.refresh_from_db()
+        self.assertTrue(emp.is_active)
+        self.assertIsNone(emp.last_day)
+        open_periods = emp.periods.filter(end_date__isnull=True)
+        self.assertEqual(open_periods.count(), 1)
+        self.assertEqual(open_periods.get().start_date, self.today)
+
+    def test_keeps_hire_date_and_old_period(self):
+        emp = self.make_former()
+        self.reactivate(emp)
+        emp.refresh_from_db()
+        self.assertEqual(emp.start_date, self.hired)
+        old = emp.periods.get(end_date__isnull=False)
+        self.assertEqual(old.start_date, self.hired)
+        self.assertEqual(old.end_date, self.last_day + timedelta(days=1))
+
+    def test_rejects_employee_with_no_last_day(self):
+        emp = make_employee(company=self.company)
+        with self.assertRaises(RuleError):
+            self.reactivate(emp)
+
+    def test_rejects_future_last_day(self):
+        emp = make_employee(company=self.company, start_date=self.hired)
+        emp.is_active = False
+        emp.last_day = self.today + timedelta(days=5)
+        emp.save(update_fields=["is_active", "last_day"])
+        with self.assertRaises(RuleError):
+            self.reactivate(emp)
+
+    def test_second_call_is_rejected(self):
+        emp = self.make_former()
+        self.reactivate(emp)
+        with self.assertRaises(RuleError):
+            self.reactivate(emp)
+
+    def test_rejects_existing_open_period(self):
+        emp = self.make_former()
+        EmploymentPeriod.objects.create(employee=emp, start_date=self.last_day)
+        with self.assertRaises(RuleError):
+            self.reactivate(emp)
+
+    # -- start date ---------------------------------------------------------
+
+    def test_start_before_day_after_last_day_is_a_field_error(self):
+        emp = self.make_former()
+        with self.assertRaises(FieldError) as ctx:
+            self.reactivate(emp, start_date=self.last_day)
+        self.assertEqual(ctx.exception.field, "start_date")
+        emp.refresh_from_db()
+        self.assertFalse(emp.is_active)
+
+    def test_start_on_day_after_last_day_is_allowed(self):
+        emp = self.make_former()
+        self.reactivate(emp, start_date=self.last_day + timedelta(days=1))
+        self.assertTrue(
+            emp.periods.filter(
+                end_date__isnull=True, start_date=self.last_day + timedelta(days=1)
+            ).exists()
+        )
+
+    # -- email --------------------------------------------------------------
+
+    def test_rejects_when_active_employee_took_the_email(self):
+        emp = self.make_former(email="taken@example.com")
+        make_employee(email="taken@example.com", company=self.company)
+        with self.assertRaises(RuleError):
+            self.reactivate(emp)
+        emp.refresh_from_db()
+        self.assertEqual(emp.last_day, self.last_day)
+        self.assertFalse(emp.is_active)
+
+    def test_same_email_in_another_company_is_fine(self):
+        emp = self.make_former(email="shared@example.com")
+        other = make_company(name="Other")
+        make_employee(email="shared@example.com", company=other)
+        self.reactivate(emp)
+        emp.refresh_from_db()
+        self.assertTrue(emp.is_active)
+
+    # -- teams --------------------------------------------------------------
+
+    def _link(self, emp, name, **kw):
+        team = make_team(company=self.company, name=name)
+        return EmployeeTeam.objects.create(employee=emp, team=team, **kw)
+
+    def test_keep_teams_leaves_links_open(self):
+        emp = self.make_former()
+        link = self._link(emp, "Kitchen", is_default=True, valid_from=self.hired)
+        result = self.reactivate(emp, keep_teams=True)
+        link.refresh_from_db()
+        self.assertIsNone(link.valid_to)
+        self.assertEqual(result.teams_closed, 0)
+
+    def test_clearing_teams_closes_links_at_departure(self):
+        emp = self.make_former()
+        link = self._link(emp, "Kitchen", is_default=True, valid_from=self.hired)
+        result = self.reactivate(emp, keep_teams=False)
+        link.refresh_from_db()
+        self.assertEqual(link.valid_to, self.last_day + timedelta(days=1))
+        self.assertEqual(result.teams_closed, 1)
+        self.assertFalse(emp.team_links.filter(valid_to__isnull=True).exists())
+
+    def test_clearing_teams_deletes_links_created_after_departure(self):
+        emp = self.make_former()
+        late = self._link(emp, "Front", valid_from=self.last_day + timedelta(days=5))
+        self.reactivate(emp, keep_teams=False)
+        self.assertFalse(EmployeeTeam.objects.filter(pk=late.pk).exists())
+
+    def test_clearing_teams_does_not_touch_other_employees(self):
+        emp = self.make_former()
+        bystander = make_employee(
+            email="by@example.com",
+            company=self.company,
+            role=make_team_role(company=self.company),
+        )
+        self.reactivate(emp, keep_teams=False)
+        self.assertTrue(bystander.team_links.filter(valid_to__isnull=True).exists())
+
+    # -- patterns: resume ---------------------------------------------------
+
+    def test_resume_reopens_a_closed_latest_pattern(self):
+        emp = self.make_former(with_pattern=True)
+        pattern = emp.patterns.get()
+        pattern.effective_to = _monday(self.last_day) + timedelta(days=7)
+        pattern.save()
+        result = self.reactivate(emp, resume_pattern=True)
+        pattern.refresh_from_db()
+        self.assertIsNone(pattern.effective_to)
+        self.assertTrue(result.pattern_reopened)
+
+    def test_resume_leaves_an_open_pattern_alone(self):
+        emp = self.make_former(with_pattern=True)
+        result = self.reactivate(emp, resume_pattern=True)
+        self.assertIsNone(emp.patterns.get().effective_to)
+        self.assertFalse(result.pattern_reopened)
+
+    def test_resume_with_no_patterns_is_a_noop(self):
+        emp = self.make_former()
+        result = self.reactivate(emp, resume_pattern=True)
+        self.assertFalse(result.pattern_reopened)
+
+    # -- patterns: fresh ----------------------------------------------------
+
+    def test_fresh_closes_open_pattern_at_start_week(self):
+        emp = self.make_former(with_pattern=True)
+        result = self.reactivate(emp, resume_pattern=False)
+        self.assertEqual(emp.patterns.get().effective_to, _monday(self.today))
+        self.assertEqual(result.patterns_closed, 1)
+
+    def test_fresh_deletes_patterns_that_start_after_departure(self):
+        emp = self.make_former(with_pattern=True)
+        late = ShiftPattern.objects.create(
+            employee=emp,
+            effective_from=_monday(self.last_day) + timedelta(days=14),
+        )
+        result = self.reactivate(emp, resume_pattern=False)
+        self.assertFalse(ShiftPattern.objects.filter(pk=late.pk).exists())
+        self.assertEqual(result.patterns_deleted, 1)
+
+    def test_fresh_keeps_history_from_the_earlier_stint(self):
+        emp = self.make_former()
+        first_from = _monday(self.hired)
+        switch = first_from + timedelta(days=28)
+        first = ShiftPattern.objects.create(
+            employee=emp, effective_from=first_from, effective_to=switch
+        )
+        second = ShiftPattern.objects.create(employee=emp, effective_from=switch)
+        self.reactivate(emp, resume_pattern=False)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.effective_to, switch)
+        self.assertEqual(second.effective_to, _monday(self.today))
+
+    def test_fresh_with_future_start_closes_at_that_weeks_monday(self):
+        emp = self.make_former(with_pattern=True)
+        start = self.today + timedelta(days=10)
+        self.reactivate(emp, start_date=start, resume_pattern=False)
+        self.assertEqual(emp.patterns.get().effective_to, _monday(start))
+
+    # -- linked user --------------------------------------------------------
+
+    def test_inactive_user_is_reactivated(self):
+        user = User.objects.create_user("returning", password="pass")
+        user.is_active = False
+        user.save()
+        emp = self.make_former(user=user)
+        result = self.reactivate(emp)
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+        self.assertTrue(result.user_reactivated)
+
+    def test_active_user_is_left_alone(self):
+        user = User.objects.create_user("stillactive", password="pass")
+        emp = self.make_former(user=user)
+        result = self.reactivate(emp)
+        self.assertFalse(result.user_reactivated)
+
+    def test_employee_without_user_is_fine(self):
+        emp = self.make_former()
+        result = self.reactivate(emp)
+        self.assertFalse(result.user_reactivated)
+
+
+@override_settings(CACHES=_LOCMEM_CACHES)
+class ReactivateApiTests(ReactivateBase):
+    URL = "/api/v1/employees/{}/reactivate/"
+
+    def setUp(self):
+        super().setUp()
+        self.admin = make_management_user(company=self.company)
+
+    def _post(self, user, emp_id, body=None):
+        self.client.force_login(user)
+        payload = {"start_date": self.today.isoformat()}
+        payload.update(body or {})
+        return self.client.post(
+            self.URL.format(emp_id),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def test_admin_reactivates(self):
+        emp = self.make_former()
+        res = self._post(self.admin, emp.pk)
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertIsNone(body["employee"]["last_day"])
+        self.assertTrue(body["employee"]["is_active"])
+        self.assertFalse(body["user_reactivated"])
+        emp.refresh_from_db()
+        self.assertIsNone(emp.last_day)
+
+    def test_options_are_passed_through(self):
+        emp = self.make_former(with_pattern=True)
+        res = self._post(
+            self.admin, emp.pk, {"resume_pattern": False, "keep_teams": False}
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(emp.patterns.get().effective_to, _monday(self.today))
+
+    def test_anonymous_is_rejected(self):
+        emp = self.make_former()
+        res = self.client.post(
+            self.URL.format(emp.pk),
+            data=json.dumps({"start_date": self.today.isoformat()}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 401)
+
+    def test_non_admin_with_perms_is_forbidden(self):
+        emp = self.make_former()
+        res = self._post(make_manager_user(company=self.company), emp.pk)
+        self.assertEqual(res.status_code, 403)
+
+    def test_viewer_is_forbidden(self):
+        emp = self.make_former()
+        res = self._post(make_viewer_user(company=self.company), emp.pk)
+        self.assertEqual(res.status_code, 403)
+
+    def test_other_companys_employee_is_404(self):
+        other = make_company(name="Other")
+        emp = make_employee(
+            email="away@example.com", company=other, start_date=self.hired
+        )
+        emp.is_active = False
+        emp.last_day = self.last_day
+        emp.save(update_fields=["is_active", "last_day"])
+        emp.periods.filter(end_date__isnull=True).update(
+            end_date=self.last_day + timedelta(days=1)
+        )
+        res = self._post(self.admin, emp.pk)
+        self.assertEqual(res.status_code, 404)
+        emp.refresh_from_db()
+        self.assertEqual(emp.last_day, self.last_day)
+
+    def test_active_employee_is_409(self):
+        emp = make_employee(company=self.company)
+        res = self._post(self.admin, emp.pk)
+        self.assertEqual(res.status_code, 409)
+
+    def test_early_start_date_is_422(self):
+        emp = self.make_former()
+        res = self._post(self.admin, emp.pk, {"start_date": self.last_day.isoformat()})
+        self.assertEqual(res.status_code, 422)
+
+    def test_garbage_date_is_422(self):
+        emp = self.make_former()
+        res = self._post(self.admin, emp.pk, {"start_date": "not-a-date"})
+        self.assertEqual(res.status_code, 422)
+
+    def test_email_collision_is_409(self):
+        emp = self.make_former(email="dup@example.com")
+        make_employee(email="dup@example.com", company=self.company)
+        res = self._post(self.admin, emp.pk)
+        self.assertEqual(res.status_code, 409)

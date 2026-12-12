@@ -206,6 +206,17 @@ class EmployeeCreate(Schema):
     title_id: str | None = None
 
 
+class ReactivateIn(Schema):
+    start_date: datetime.date
+    resume_pattern: bool = True
+    keep_teams: bool = True
+
+
+class ReactivateOut(Schema):
+    employee: EmployeeSchema
+    user_reactivated: bool
+
+
 class EmployeeOptionSchema(Schema):
     id: str
     name: str

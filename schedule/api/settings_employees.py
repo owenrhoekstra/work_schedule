@@ -20,13 +20,24 @@ from django.db import IntegrityError, transaction
 from ninja import Router
 from ninja.errors import HttpError
 
+from schedule import services
 from schedule.errors import FieldError
 from schedule.models import Employee, Title
-from schedule.selectors import employees_for_list, employees_for_options
+from schedule.selectors import (
+    _employee_list_row,
+    employees_for_list,
+    employees_for_options,
+)
 from work_schedule.api.auth import session_auth
 from work_schedule.api.permissions import HasPerm, MemberWithPerm
 
-from .schemas import EmployeeCreate, EmployeeOptionSchema, EmployeeSchema
+from .schemas import (
+    EmployeeCreate,
+    EmployeeOptionSchema,
+    EmployeeSchema,
+    ReactivateIn,
+    ReactivateOut,
+)
 
 employees_router = Router(tags=["employees"], auth=session_auth)
 
@@ -57,7 +68,7 @@ def list_employees(request, status: str = "active"):
 def _parse_start_date(raw: str) -> date:
     try:
         return date.fromisoformat(raw)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         raise FieldError("start_date", "Choose a valid start date.")
 
 
@@ -159,7 +170,37 @@ def create_employee(request, payload: EmployeeCreate):
     except IntegrityError:
         raise FieldError("email", "Another employee already uses this email.")
 
-    # Shape matches the list row (no team yet → nulls).
-    from schedule.selectors import _employee_list_row
-
     return 201, _employee_list_row(employee)
+
+
+@employees_router.post(
+    "/{employee_id}/reactivate/",
+    # Mirrors settings_deactivate_employee's gate. When perms are retired,
+    # swap for CompanyAdmin().
+    auth=HasPerm("schedule.delete_employee"),
+    response=ReactivateOut,
+)
+def reactivate_employee(request, employee_id: UUID, payload: ReactivateIn):
+    """Bring a former employee back with a new employment period.
+
+    Company scoping is in the lookup: an employee at another company is
+    indistinguishable from a nonexistent one (404). FieldError/RuleError
+    from the service map to 422/409 via work_schedule.api.errors.
+    """
+    try:
+        employee = Employee.objects.select_related("title").get(
+            pk=employee_id, company=request.company
+        )
+    except Employee.DoesNotExist:
+        raise HttpError(404, "Employee not found.")
+
+    result = services.reactivate_employee(
+        employee,
+        start_date=payload.start_date,
+        resume_pattern=payload.resume_pattern,
+        keep_teams=payload.keep_teams,
+    )
+    return {
+        "employee": _employee_list_row(result.employee),
+        "user_reactivated": result.user_reactivated,
+    }

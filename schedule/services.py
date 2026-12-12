@@ -9,15 +9,17 @@ HTML and API stay consistent as the SPA replaces Django templates.
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from django.db import transaction
+from django.db.models import Max, Q
+from django.utils import timezone
 
 from schedule.errors import FieldError, RuleError
 from schedule.models import Company
 
 from . import notifications
-from .models import Employee, ShiftOverride
+from .models import Employee, EmploymentPeriod, ShiftOverride
 from .scheduling import _cell_display, _ordinal, _parse_time
 
 
@@ -150,3 +152,154 @@ def update_company(company, *, name=None, allow_member_view_all=None):
     if changed:
         company.save(update_fields=changed)
     return company
+
+
+# ---------------------------------------------------------------------------
+# Employee lifecycle: reactivation
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ReactivateResult:
+    employee: Employee
+    user_reactivated: bool
+    teams_closed: int
+    patterns_deleted: int
+    patterns_closed: int
+    pattern_reopened: bool
+
+
+def _monday_on_or_before(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+@transaction.atomic
+def reactivate_employee(
+    employee: Employee,
+    *,
+    start_date: date,
+    resume_pattern: bool,
+    keep_teams: bool,
+) -> ReactivateResult:
+    """Bring a former employee back with a new employment period.
+
+    Inverse of settings_deactivate_employee. Callers validate permission
+    and company scope; this validates state. Raises FieldError for a bad
+    start date and RuleError when the employee can't be reactivated.
+
+    Always:
+      - Employee.is_active -> True, last_day cleared. start_date on the
+        Employee stays the original hire date; the rehire date lives on
+        the new EmploymentPeriod. The old (closed) period is untouched.
+      - Linked User.is_active -> True if it was off. The employee link is
+        what gates login, so a returning employee with a deactivated
+        account would otherwise be locked out. CompanyMembership and
+        TeamMembership (admin grants) are never touched.
+
+    keep_teams:
+      True  -> open EmployeeTeam links stay as they are.
+      False -> open links close at the end of the previous stint
+               (valid_to = last_day + 1, so history shows when they left).
+               Links created after they left never took effect and are
+               deleted. They must be re-assigned afterwards.
+
+    resume_pattern:
+      True  -> if the latest pattern was closed, reopen it
+               (effective_to = None). An open pattern is left alone.
+      False -> delete patterns that start after their last day (never
+               effective), then close any pattern still running at the
+               Monday on or before start_date. Patterns that covered
+               their earlier stint are history and are kept.
+               Known limit: patterns are week-granular, so if they return
+               in the same week they left, a pattern that began that week
+               still covers it.
+    """
+    locked = (
+        Employee.objects.select_for_update(of=("self",))
+        .select_related("user")
+        .get(pk=employee.pk, company_id=employee.company_id)
+    )
+
+    today = timezone.localdate()
+    if locked.last_day is None or locked.last_day >= today:
+        raise RuleError("Only former employees can be reactivated.")
+
+    if locked.periods.filter(end_date__isnull=True).exists():
+        raise RuleError("This employee already has an open employment period.")
+
+    last_end = locked.periods.aggregate(latest=Max("end_date"))["latest"]
+    earliest = max(
+        d for d in (locked.last_day + timedelta(days=1), last_end) if d is not None
+    )
+    if start_date < earliest:
+        raise FieldError(
+            "start_date",
+            f"Start date can't be before {earliest:%B} {earliest.day}, "
+            f"{earliest.year}, the day after their last day.",
+        )
+
+    # Deactivation set is_active=False to free the email, so someone may
+    # have taken it since.
+    if (
+        Employee.objects.filter(
+            company_id=locked.company_id, email__iexact=locked.email, is_active=True
+        )
+        .exclude(pk=locked.pk)
+        .exists()
+    ):
+        raise RuleError(f"Another active employee already uses {locked.email}.")
+
+    departed_on = locked.last_day
+
+    # -- employee + period ---------------------------------------------------
+    locked.is_active = True
+    locked.last_day = None
+    locked.save(update_fields=["is_active", "last_day"])
+    EmploymentPeriod.objects.create(employee=locked, start_date=start_date)
+
+    # -- teams ---------------------------------------------------------------
+    teams_closed = 0
+    if not keep_teams:
+        open_links = locked.team_links.filter(valid_to__isnull=True)
+        open_links.filter(valid_from__gte=earliest).delete()
+        teams_closed = open_links.filter(valid_from__lt=earliest).update(
+            valid_to=earliest
+        )
+
+    # -- patterns ------------------------------------------------------------
+    patterns_deleted = 0
+    patterns_closed = 0
+    pattern_reopened = False
+    if resume_pattern:
+        latest = locked.patterns.order_by("-effective_from").first()
+        if latest is not None and latest.effective_to is not None:
+            latest.effective_to = None
+            latest.save(update_fields=["effective_to"])
+            pattern_reopened = True
+    else:
+        stale = locked.patterns.filter(effective_from__gt=departed_on)
+        patterns_deleted = stale.count()
+        stale.delete()
+        monday = _monday_on_or_before(start_date)
+        patterns_closed = (
+            locked.patterns.filter(effective_from__lt=monday)
+            .filter(Q(effective_to__isnull=True) | Q(effective_to__gt=monday))
+            .update(effective_to=monday)
+        )
+
+    # -- linked user ---------------------------------------------------------
+    user_reactivated = False
+    user = locked.user
+    if user is not None and not user.is_active:
+        user.is_active = True
+        user.save(update_fields=["is_active"])
+        user_reactivated = True
+
+    return ReactivateResult(
+        employee=locked,
+        user_reactivated=user_reactivated,
+        teams_closed=teams_closed,
+        patterns_deleted=patterns_deleted,
+        patterns_closed=patterns_closed,
+        pattern_reopened=pattern_reopened,
+    )

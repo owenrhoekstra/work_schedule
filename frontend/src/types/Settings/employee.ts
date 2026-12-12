@@ -21,3 +21,14 @@ export interface EmployeeCreate {
   start_date: string;
   title_id: string | null;
 }
+
+export interface EmployeeReactivate {
+  start_date: string; // YYYY-MM-DD, on or after the day after their last day
+  resume_pattern: boolean; // false: start with no pattern
+  keep_teams: boolean; // false: remove from all teams
+}
+
+export interface EmployeeReactivateResult {
+  employee: Employee;
+  user_reactivated: boolean; // the linked login was switched back on
+}
