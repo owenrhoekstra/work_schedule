@@ -1,0 +1,16 @@
+{% autoescape off %}Welcome back
+
+{{ employee_name }}, your manager has added you back to the team schedule,
+starting {{ start_date|date:"l, F j, Y" }}.
+
+Your account is ready. Sign in with the same username and password you used
+before:
+{{ login_url }}
+
+If you don't see any shifts yet, your manager is still setting up your
+schedule.
+
+—
+
+{{ app_name }}
+{{ site_url }}{% endautoescape %}

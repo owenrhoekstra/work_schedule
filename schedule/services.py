@@ -167,6 +167,8 @@ class ReactivateResult:
     patterns_deleted: int
     patterns_closed: int
     pattern_reopened: bool
+    notification_sent: bool = False
+    notification_error: str | None = None
 
 
 def _monday_on_or_before(d: date) -> date:
@@ -174,14 +176,14 @@ def _monday_on_or_before(d: date) -> date:
 
 
 @transaction.atomic
-def reactivate_employee(
+def _reactivate_in_transaction(
     employee: Employee,
     *,
     start_date: date,
     resume_pattern: bool,
     keep_teams: bool,
 ) -> ReactivateResult:
-    """Bring a former employee back with a new employment period.
+    """The database half of reactivate_employee. Atomic, sends nothing.
 
     Inverse of settings_deactivate_employee. Callers validate permission
     and company scope; this validates state. Raises FieldError for a bad
@@ -303,3 +305,43 @@ def reactivate_employee(
         patterns_closed=patterns_closed,
         pattern_reopened=pattern_reopened,
     )
+
+
+def reactivate_employee(
+    employee: Employee,
+    *,
+    start_date: date,
+    resume_pattern: bool,
+    keep_teams: bool,
+    notify: bool = False,
+) -> ReactivateResult:
+    """Bring a former employee back with a new employment period.
+
+    See _reactivate_in_transaction for exactly what changes and which
+    errors it raises.
+
+    The email goes out only after that transaction has committed, so a
+    rollback can never leave someone emailed about a reactivation that
+    didn't happen. A failed email never undoes the reactivation: the
+    outcome comes back on the result, like OverrideResult.
+
+    `notify` picks the template by account state. A linked user gets the
+    welcome-back email (they already have a login). An employee with no
+    linked user hasn't signed up, so they get the welcome email with the
+    signup link instead.
+    """
+    result = _reactivate_in_transaction(
+        employee,
+        start_date=start_date,
+        resume_pattern=resume_pattern,
+        keep_teams=keep_teams,
+    )
+    if notify:
+        reactivated = result.employee
+        if reactivated.user_id:
+            ok, error = notifications.send_welcome_back_email(reactivated, start_date)
+        else:
+            ok, error = notifications.send_welcome_email(reactivated)
+        result.notification_sent = ok
+        result.notification_error = None if ok else error
+    return result

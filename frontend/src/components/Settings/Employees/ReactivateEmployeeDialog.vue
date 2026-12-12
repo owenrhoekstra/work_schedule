@@ -36,6 +36,7 @@ function dayAfter(iso: string) {
 const startDate = ref(today());
 const pattern = ref<"resume" | "fresh">("resume");
 const teams = ref<"keep" | "clear">("keep");
+const notify = ref(false);
 const errors = ref<Record<string, string>>({});
 const formError = ref("");
 
@@ -53,6 +54,7 @@ watch(open, (isOpen) => {
   startDate.value = today();
   pattern.value = "resume";
   teams.value = "keep";
+  notify.value = false;
   errors.value = {};
   formError.value = "";
 });
@@ -74,6 +76,7 @@ async function submit() {
         start_date: startDate.value,
         resume_pattern: pattern.value === "resume",
         keep_teams: teams.value === "keep",
+        notify: notify.value,
       },
     });
     open.value = false;
@@ -83,6 +86,7 @@ async function submit() {
       notes.push("Assign a team to put them on the schedule.");
     }
     if (result.user_reactivated) notes.push("Their login was turned back on.");
+    if (notify.value && result.notification_sent) notes.push(`Email sent to ${emp.email}.`);
 
     // No redirect: the employee page is still Django, so opening it is a
     // full page load the person should choose.
@@ -93,6 +97,11 @@ async function submit() {
         onClick: () => window.location.assign(`/schedule/employees/${emp.id}/defaults/`),
       },
     });
+    // The reactivation succeeded either way; a failed email is a warning,
+    // not an error, and the admin can follow up another way.
+    if (notify.value && !result.notification_sent) {
+      toast.warning(result.notification_error ?? "The email couldn't be sent.");
+    }
   } catch (e) {
     if (e instanceof ApiError && e.status === 422) {
       errors.value = Object.fromEntries(fieldErrorsFromApi(e.data));
@@ -157,6 +166,18 @@ async function submit() {
           <p v-if="teams === 'clear'" class="text-xs text-muted-foreground">
             They won't appear on the schedule until you assign a team.
           </p>
+        </div>
+
+        <div class="flex items-start gap-2">
+          <input
+            id="react-notify"
+            v-model="notify"
+            type="checkbox"
+            class="mt-0.5 size-4 rounded border-input accent-primary"
+          />
+          <Label for="react-notify" class="font-normal leading-snug">
+            Email {{ employee?.email }} to let them know
+          </Label>
         </div>
 
         <DialogFooter>

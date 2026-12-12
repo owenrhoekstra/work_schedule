@@ -199,8 +199,11 @@ def reactivate_employee(request, employee_id: UUID, payload: ReactivateIn):
         start_date=payload.start_date,
         resume_pattern=payload.resume_pattern,
         keep_teams=payload.keep_teams,
+        notify=payload.notify,
     )
     return {
         "employee": _employee_list_row(result.employee),
         "user_reactivated": result.user_reactivated,
+        "notification_sent": result.notification_sent,
+        "notification_error": result.notification_error,
     }

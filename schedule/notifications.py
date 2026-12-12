@@ -98,6 +98,28 @@ def send_welcome_email(employee):
         to=employee.email,
     )
 
+# ---------------------------------------------------------------------------
+# Welcome Back — invites a reactivated user if they have signed in previosuly
+# ---------------------------------------------------------------------------
+
+def send_welcome_back_email(employee, start_date):
+    """Tell a reactivated employee they're back. Needs a linked, active user."""
+    eligible, reason = _check_email_eligibility(employee)
+    if not eligible:
+        return False, f"No email sent — {reason}."
+    if not _cooldown_ok(f"welcome-back-sent:{employee.id}"):
+        return False, "Please wait a minute before sending again."
+    return _try_send(
+        template="emails/welcome_back.html",
+        subject="You're back on the schedule",
+        context={
+            "employee_name": employee.first_name,
+            "start_date": start_date,
+            "login_url": _login_url(),
+        },
+        to=employee.email,
+    )
+
 
 # ---------------------------------------------------------------------------
 # Account approved — gated on employee eligibility

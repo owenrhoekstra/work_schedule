@@ -210,11 +210,14 @@ class ReactivateIn(Schema):
     start_date: datetime.date
     resume_pattern: bool = True
     keep_teams: bool = True
+    notify: bool = False
 
 
 class ReactivateOut(Schema):
     employee: EmployeeSchema
     user_reactivated: bool
+    notification_sent: bool
+    notification_error: str | None
 
 
 class EmployeeOptionSchema(Schema):

@@ -10,12 +10,14 @@ suite has a helper that pins the session company, use it in `_post`.
 
 import json
 from datetime import date, timedelta
+from unittest import mock
 
 from django.contrib.auth.models import User
+from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from schedule import services
+from schedule import notifications, services
 from schedule.errors import FieldError, RuleError
 from schedule.models import (
     Company,
@@ -40,6 +42,9 @@ from .factories import (
 _LOCMEM_CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
 }
+
+WELCOME_BACK = "schedule.notifications.send_welcome_back_email"
+WELCOME = "schedule.notifications.send_welcome_email"
 
 
 def _company(name, slug):
@@ -742,3 +747,204 @@ class ReactivateApiTests(ReactivateBase):
         make_employee(email="dup@example.com", company=self.company)
         res = self._post(self.admin, emp.pk)
         self.assertEqual(res.status_code, 409)
+
+
+class NotifyBase(TestCase):
+    def setUp(self):
+        self.company = make_company()
+        self.today = timezone.localdate()
+        self.hired = self.today - timedelta(days=200)
+        self.last_day = self.today - timedelta(days=20)
+
+    def make_former(self, email="former@example.com", **kwargs):
+        emp = make_employee(
+            email=email, company=self.company, start_date=self.hired, **kwargs
+        )
+        emp.is_active = False
+        emp.last_day = self.last_day
+        emp.save(update_fields=["is_active", "last_day"])
+        emp.periods.filter(end_date__isnull=True).update(
+            end_date=self.last_day + timedelta(days=1)
+        )
+        return emp
+
+    def make_linked_former(self):
+        user = User.objects.create_user("returning", password="pass")
+        return self.make_former(user=user)
+
+    def reactivate(self, emp, **kw):
+        kw.setdefault("start_date", self.today)
+        kw.setdefault("resume_pattern", True)
+        kw.setdefault("keep_teams", True)
+        return services.reactivate_employee(emp, **kw)
+
+
+@override_settings(CACHES=_LOCMEM_CACHES)
+class ReactivateNotifyServiceTests(NotifyBase):
+    def test_no_email_unless_asked(self):
+        emp = self.make_linked_former()
+        with mock.patch(WELCOME_BACK) as back, mock.patch(WELCOME) as welcome:
+            result = self.reactivate(emp)
+        back.assert_not_called()
+        welcome.assert_not_called()
+        self.assertFalse(result.notification_sent)
+        self.assertIsNone(result.notification_error)
+
+    def test_linked_user_gets_welcome_back(self):
+        emp = self.make_linked_former()
+        with (
+            mock.patch(WELCOME_BACK, return_value=(True, None)) as back,
+            mock.patch(WELCOME) as welcome,
+        ):
+            result = self.reactivate(emp, notify=True)
+        back.assert_called_once()
+        called_employee, called_start = back.call_args.args
+        self.assertEqual(called_employee.pk, emp.pk)
+        self.assertEqual(called_start, self.today)
+        welcome.assert_not_called()
+        self.assertTrue(result.notification_sent)
+        self.assertIsNone(result.notification_error)
+
+    def test_employee_without_user_gets_the_signup_welcome(self):
+        emp = self.make_former()
+        with (
+            mock.patch(WELCOME_BACK) as back,
+            mock.patch(WELCOME, return_value=(True, None)) as welcome,
+        ):
+            result = self.reactivate(emp, notify=True)
+        welcome.assert_called_once()
+        back.assert_not_called()
+        self.assertTrue(result.notification_sent)
+
+    def test_failed_email_does_not_undo_the_reactivation(self):
+        emp = self.make_linked_former()
+        with mock.patch(WELCOME_BACK, return_value=(False, "Could not send email.")):
+            result = self.reactivate(emp, notify=True)
+        self.assertFalse(result.notification_sent)
+        self.assertEqual(result.notification_error, "Could not send email.")
+        emp.refresh_from_db()
+        self.assertTrue(emp.is_active)
+        self.assertIsNone(emp.last_day)
+
+    def test_no_email_when_reactivation_is_rejected(self):
+        emp = make_employee(company=self.company)  # not a former employee
+        with mock.patch(WELCOME_BACK) as back, mock.patch(WELCOME) as welcome:
+            with self.assertRaises(RuleError):
+                self.reactivate(emp, notify=True)
+        back.assert_not_called()
+        welcome.assert_not_called()
+
+    def test_email_goes_to_a_reactivated_user_not_a_stale_one(self):
+        """The eligibility check reads employee.user.is_active, so the
+        user must already be switched back on when the email is built."""
+        user = User.objects.create_user("returning", password="pass")
+        user.is_active = False
+        user.save()
+        emp = self.make_former(user=user)
+        seen = {}
+
+        def capture(employee, start_date):
+            seen["user_active"] = employee.user.is_active
+            seen["last_day"] = employee.last_day
+            return True, None
+
+        with mock.patch(WELCOME_BACK, side_effect=capture):
+            self.reactivate(emp, notify=True)
+        self.assertTrue(seen["user_active"])
+        self.assertIsNone(seen["last_day"])
+
+
+@override_settings(CACHES=_LOCMEM_CACHES)
+class WelcomeBackEmailTests(NotifyBase):
+    def test_sends_with_the_right_template_and_context(self):
+        emp = self.make_linked_former()
+        emp.last_day = None
+        emp.is_active = True
+        emp.save(update_fields=["is_active", "last_day"])
+        with mock.patch("schedule.notifications.send_email") as send:
+            ok, error = notifications.send_welcome_back_email(emp, self.today)
+        self.assertTrue(ok)
+        self.assertIsNone(error)
+        kwargs = send.call_args.kwargs
+        self.assertEqual(kwargs["template"], "emails/welcome_back.html")
+        self.assertEqual(kwargs["to"], emp.email)
+        self.assertEqual(kwargs["context"]["start_date"], self.today)
+        self.assertIn("login_url", kwargs["context"])
+
+    def test_refuses_an_employee_with_no_account(self):
+        emp = self.make_former()
+        emp.last_day = None
+        emp.save(update_fields=["last_day"])
+        with mock.patch("schedule.notifications.send_email") as send:
+            ok, error = notifications.send_welcome_back_email(emp, self.today)
+        self.assertFalse(ok)
+        self.assertIn("hasn't signed up", error)
+        send.assert_not_called()
+
+    def test_second_send_inside_the_cooldown_is_refused(self):
+        emp = self.make_linked_former()
+        emp.last_day = None
+        emp.save(update_fields=["last_day"])
+        with mock.patch("schedule.notifications.send_email"):
+            first = notifications.send_welcome_back_email(emp, self.today)
+            second = notifications.send_welcome_back_email(emp, self.today)
+        self.assertTrue(first[0])
+        self.assertFalse(second[0])
+
+    def test_both_templates_render(self):
+        ctx = {
+            "employee_name": "Jordan",
+            "start_date": self.today,
+            "login_url": "https://example.com/accounts/login/",
+            "app_name": "Test App",
+            "site_url": "https://example.com",
+        }
+        html = render_to_string("emails/welcome_back.html", ctx)
+        text = render_to_string("emails/welcome_back.txt", ctx)
+        for body in (html, text):
+            self.assertIn("Jordan", body)
+            self.assertIn("https://example.com/accounts/login/", body)
+        self.assertIn(f"{self.today:%B} {self.today.day}", text)
+
+
+@override_settings(CACHES=_LOCMEM_CACHES)
+class ReactivateNotifyApiTests(NotifyBase):
+    URL = "/api/v1/employees/{}/reactivate/"
+
+    def setUp(self):
+        super().setUp()
+        self.admin = make_management_user(company=self.company)
+
+    def _post(self, emp, **body):
+        self.client.force_login(self.admin)
+        payload = {"start_date": self.today.isoformat(), **body}
+        return self.client.post(
+            self.URL.format(emp.pk),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def test_default_request_reports_no_notification(self):
+        emp = self.make_linked_former()
+        res = self._post(emp)
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertFalse(body["notification_sent"])
+        self.assertIsNone(body["notification_error"])
+
+    def test_notify_true_reports_success(self):
+        emp = self.make_linked_former()
+        with mock.patch(WELCOME_BACK, return_value=(True, None)):
+            res = self._post(emp, notify=True)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(res.json()["notification_sent"])
+
+    def test_notify_failure_is_200_with_the_error(self):
+        emp = self.make_linked_former()
+        with mock.patch(WELCOME_BACK, return_value=(False, "Could not send email.")):
+            res = self._post(emp, notify=True)
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertFalse(body["notification_sent"])
+        self.assertEqual(body["notification_error"], "Could not send email.")
+        self.assertTrue(body["employee"]["is_active"])

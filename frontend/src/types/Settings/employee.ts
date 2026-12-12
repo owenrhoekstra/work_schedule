@@ -26,9 +26,12 @@ export interface EmployeeReactivate {
   start_date: string; // YYYY-MM-DD, on or after the day after their last day
   resume_pattern: boolean; // false: start with no pattern
   keep_teams: boolean; // false: remove from all teams
+  notify: boolean; // email them that they're back
 }
 
 export interface EmployeeReactivateResult {
   employee: Employee;
   user_reactivated: boolean; // the linked login was switched back on
+  notification_sent: boolean; // only meaningful when notify was requested
+  notification_error: string | null;
 }
