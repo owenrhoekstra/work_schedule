@@ -270,7 +270,9 @@
                     <strong>Status:</strong> Design phase — not started
                     &nbsp;·&nbsp; <strong>Branches from:</strong> staging (post
                     Branch A) &nbsp;·&nbsp; <strong>Predecessor:</strong> Branch
-                    A (team-as-primary schema)
+                    A (team-as-primary schema) &nbsp;·&nbsp;
+                    <strong>Updated:</strong> Dec 12, 2026 (employee
+                    reactivation)
                 </p>
             </header>
 
@@ -452,6 +454,105 @@
                     a dedicated branch, after the schedule also renders
                     team-scoped statuses.
                 </p>
+
+                <h3>3.6 Employee reactivation</h3>
+                <p>
+                    A former employee is brought back from the
+                    <strong>Former</strong> tab of Settings → Employees. Each
+                    row there has a <strong>Reactivate</strong> action that
+                    opens a dialog. It stays a dialog rather than a popover
+                    because it collects a start date and three choices.
+                </p>
+                <ul>
+                    <li>
+                        <strong>Start date</strong> — on or after the day after
+                        their last day. Defaults to today.
+                    </li>
+                    <li>
+                        <strong>Schedule pattern</strong> — resume the previous
+                        pattern, or start without one.
+                    </li>
+                    <li>
+                        <strong>Team</strong> — keep it, or remove them from all
+                        teams (shown only when they have one).
+                    </li>
+                    <li>
+                        <strong>Email</strong> — optional, unchecked by default.
+                    </li>
+                </ul>
+                <div class="decision">
+                    <div class="label">Decision</div>
+                    Reactivation is the inverse of deactivation and lives in
+                    <code>services.reactivate_employee</code>, so history is
+                    never rewritten:
+                    <ul>
+                        <li>
+                            Opens a <strong>new</strong>
+                            <code>EmploymentPeriod</code>, clears
+                            <code>last_day</code>, sets <code>is_active</code>.
+                            The old, closed period is untouched, and
+                            <code>Employee.start_date</code> stays the original
+                            hire date.
+                        </li>
+                        <li>
+                            <strong>Teams.</strong> Keep leaves
+                            <code>EmployeeTeam</code> links alone. Remove closes
+                            open links at <code>last_day + 1</code> and deletes
+                            links created after they left. They must be
+                            re-assigned. <code>TeamMembership</code> (admin
+                            grants) is never touched.
+                        </li>
+                        <li>
+                            <strong>Patterns.</strong> Resume reopens the latest
+                            pattern if it was closed. Starting fresh deletes
+                            patterns that begin after the last day (never
+                            effective) and closes any pattern still running at
+                            the Monday on or before the start date. Patterns
+                            from the earlier stint are history and are kept.
+                        </li>
+                        <li>
+                            <strong>Linked user.</strong>
+                            <code>User.is_active</code> is switched back on if
+                            it was off, since the employee link is what gates
+                            login. <code>CompanyMembership</code> is not
+                            touched.
+                        </li>
+                        <li>
+                            <strong>Email</strong> is sent after the transaction
+                            commits. A linked user gets the
+                            <code>welcome_back</code> email; an employee with no
+                            user gets the existing welcome email (they still
+                            need to sign up). A failed email never undoes the
+                            reactivation. The outcome comes back as
+                            <code>notification_sent</code> /
+                            <code>notification_error</code>.
+                        </li>
+                        <li>
+                            <strong>No redirect.</strong> Success shows a toast
+                            with an "Open employee" link to the Django reading
+                            page. The person chooses whether to leave.
+                        </li>
+                    </ul>
+                </div>
+                <p>Rejected with:</p>
+                <ul>
+                    <li>
+                        <code>409</code> — not a former employee (no last day,
+                        or it hasn't passed), already has an open period, or an
+                        active employee at the company already uses the email.
+                    </li>
+                    <li>
+                        <code>422</code> on <code>start_date</code> — before the
+                        day after their last day.
+                    </li>
+                    <li><code>404</code> — employee at another company.</li>
+                </ul>
+                <div class="note">
+                    <div class="label">Known limit</div>
+                    Patterns are week-granular. If someone returns in the same
+                    week they left, a pattern that began that week still covers
+                    it, even when "start without a pattern" is chosen.
+                </div>
             </section>
 
             <section id="surfaces">
@@ -515,7 +616,16 @@
                         <code>/schedule/employees/&lt;uuid&gt;/defaults/</code>
                         (full-page Django nav)
                     </li>
+                    <li>
+                        <strong>Former tab:</strong> a
+                        <strong>Reactivate</strong> row action opens the dialog
+                        described in <a href="#decisions">3.6</a>.
+                    </li>
                 </ul>
+                <p>
+                    The list and its actions are company-admin only. Team admins
+                    have no access to this tab.
+                </p>
                 <div class="note">
                     <div class="label">Deferred if complexity is high</div>
                     Bulk actions beyond search/filter can ship in a follow-up.
@@ -723,6 +833,20 @@
                             <td>—</td>
                         </tr>
                         <tr>
+                            <td>View employee list (Settings)</td>
+                            <td>✓</td>
+                            <td>✓</td>
+                            <td>—</td>
+                            <td>—</td>
+                        </tr>
+                        <tr>
+                            <td>Reactivate former employee</td>
+                            <td>✓</td>
+                            <td>✓</td>
+                            <td>—</td>
+                            <td>—</td>
+                        </tr>
+                        <tr>
                             <td>Bulk deactivate</td>
                             <td>✓</td>
                             <td>✓</td>
@@ -792,8 +916,10 @@ POST   /api/v1/companies/&lt;id&gt;/titles/                          Create titl
 PATCH  /api/v1/companies/&lt;id&gt;/titles/&lt;tid&gt;/                    Update title
 DELETE /api/v1/companies/&lt;id&gt;/titles/&lt;tid&gt;/                    Delete title
 
+GET    /api/v1/employees/options/                              Picker (active only, id + name)
 GET    /api/v1/employees/                                      Bulk list (filters via query params)
 POST   /api/v1/employees/                                      Add employee
+POST   /api/v1/employees/&lt;id&gt;/reactivate/                      Reactivate former employee
 
 GET    /api/v1/companies/&lt;id&gt;/memberships/                     List memberships (active + pending)
 POST   /api/v1/companies/&lt;id&gt;/memberships/&lt;uid&gt;/approve/        Approve
@@ -874,6 +1000,50 @@ POST   /api/v1/companies/&lt;id&gt;/memberships/&lt;uid&gt;/revoke-admin/   Revo
                         (roster changes)
                     </li>
                 </ol>
+
+                <h3>8.4 Reactivate a former employee</h3>
+                <ol>
+                    <li>
+                        Company admin opens
+                        <code>/settings/employees/</code>, switches to
+                        <strong>Former</strong>, clicks
+                        <strong>Reactivate</strong> on a row
+                    </li>
+                    <li>
+                        Dialog asks for a start date, pattern choice, team
+                        choice, and whether to send an email
+                    </li>
+                    <li>
+                        Submit →
+                        <code
+                            >POST /api/v1/employees/&lt;id&gt;/reactivate/</code
+                        >
+                        with
+                        <code
+                            >{start_date, resume_pattern, keep_teams,
+                            notify}</code
+                        >
+                    </li>
+                    <li>
+                        Server, in one transaction: validates state, opens the
+                        new period, clears the last day, applies the team and
+                        pattern choices, reactivates the linked user if needed
+                    </li>
+                    <li>After commit, sends the email if requested</li>
+                    <li>
+                        Response: the employee row,
+                        <code>user_reactivated</code>,
+                        <code>notification_sent</code>,
+                        <code>notification_error</code>
+                    </li>
+                    <li>
+                        Client invalidates <code>["employees"]</code>,
+                        <code>["employee-options"]</code> and
+                        <code>["week"]</code>, closes the dialog, and shows a
+                        toast with an "Open employee" link (plus a warning toast
+                        if the email failed)
+                    </li>
+                </ol>
             </section>
 
             <section id="commits">
@@ -912,6 +1082,18 @@ POST   /api/v1/companies/&lt;id&gt;/memberships/&lt;uid&gt;/revoke-admin/   Revo
                             <td>
                                 Add Employee modal (moved from schedule).
                                 <code>POST /api/v1/employees/</code>.
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>C3a</strong></td>
+                            <td>
+                                Reactivate former employee. Row action on the
+                                Former tab, dialog,
+                                <code
+                                    >POST
+                                    /api/v1/employees/&lt;id&gt;/reactivate/</code
+                                >, <code>services.reactivate_employee</code>,
+                                <code>welcome_back</code> email.
                             </td>
                         </tr>
                         <tr>
@@ -1004,6 +1186,28 @@ POST   /api/v1/companies/&lt;id&gt;/memberships/&lt;uid&gt;/revoke-admin/   Revo
                         <strong>Company logo / branding assets</strong> —
                         cosmetic, deferred
                     </li>
+                    <li>
+                        <strong>Deactivation service + Vue UI</strong> —
+                        deactivation is still inline in a Django view. Extract
+                        <code>deactivate_employee</code> as the mirror of
+                        reactivation (with cancel-deactivation for future last
+                        days), then build its UI.
+                    </li>
+                    <li>
+                        <strong>Rehire display</strong> — lists and the employee
+                        page show the original hire date with no sign of a
+                        rehire or a gap. Show the latest period's start, or an
+                        employment history view.
+                    </li>
+                    <li>
+                        <strong>Create-employee conflict message</strong> —
+                        "Reactivate them instead" doesn't link to the Former
+                        tab.
+                    </li>
+                    <li>
+                        <strong>Same-week return pattern limit</strong> — see
+                        the known limit in <a href="#decisions">3.6</a>.
+                    </li>
                 </ul>
             </section>
 
@@ -1028,6 +1232,21 @@ POST   /api/v1/companies/&lt;id&gt;/memberships/&lt;uid&gt;/revoke-admin/   Revo
                         <code>/settings/profile/</code> include notification
                         preferences when those exist, or is it identity-only?
                         Defer to C9.
+                    </li>
+                    <li>
+                        <strong>Membership vs employee link</strong> — access
+                        checks (<code>viable_memberships</code>) require an
+                        active <code>CompanyMembership</code>, but the employee
+                        link is described as the access path. Decide which is
+                        authoritative, then make deactivation and reactivation
+                        agree. Reactivation does not touch memberships today.
+                    </li>
+                    <li>
+                        <strong>Why a user is inactive</strong> —
+                        <code>User.is_active</code> carries no reason, so a
+                        company admin reactivating an employee can re-enable an
+                        account a platform admin disabled on purpose. Low risk
+                        single-tenant; revisit before multi-tenant.
                     </li>
                 </ul>
             </section>
