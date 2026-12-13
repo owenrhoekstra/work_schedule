@@ -3,15 +3,16 @@ import { PhCaretDown, PhCaretUp, PhCaretUpDown } from "@phosphor-icons/vue";
 import { useQuery } from "@tanstack/vue-query";
 import { computed, ref } from "vue";
 import EmployeeCreateDialog from "@/components/Settings/Employees/EmployeeCreateDialog.vue";
+import ReactivateEmployeeDialog from "@/components/Settings/Employees/ReactivateEmployeeDialog.vue";
 import FormAlert from "@/components/Settings/FormAlert.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateMedium } from "@/lib/format";
+import { meQueryOptions } from "@/queries/me";
 import { employeesQueryOptions } from "@/queries/Settings/employees";
 import type { Employee, EmployeeStatus } from "@/types/Settings/employee";
-import { meQueryOptions } from "@/queries/me";
 
 // Every section receives this; the employees list has no detail view
 // (rows link out to the Django employee page).
@@ -39,6 +40,14 @@ const search = ref("");
 const sortKey = ref<SortKey>("name");
 const sortDir = ref<"asc" | "desc">("asc");
 const createOpen = ref(false);
+
+// The target is kept after close so the dialog doesn't blank mid-animation.
+const reactivateOpen = ref(false);
+const reactivateTarget = ref<Employee | null>(null);
+function openReactivate(e: Employee) {
+  reactivateTarget.value = e;
+  reactivateOpen.value = true;
+}
 
 const {
   data: employees,
@@ -182,6 +191,9 @@ const emptyMessage = computed(() =>
                 <component :is="sortIcon(col.key)" class="size-3.5" aria-hidden="true" />
               </button>
             </th>
+            <th v-if="status === 'former'" scope="col" class="px-4 py-2.5">
+              <span class="sr-only">Actions</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -208,11 +220,23 @@ const emptyMessage = computed(() =>
             </td>
             <td class="px-4 py-3 whitespace-nowrap">{{ formatDateMedium(e.start_date) }}</td>
             <td class="px-4 py-3 whitespace-nowrap">{{ formatDateMedium(e.last_day) }}</td>
+            <td v-if="status === 'former'" class="px-4 py-3 text-right">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                :aria-label="`Reactivate ${fullName(e)}`"
+                @click="openReactivate(e)"
+              >
+                Reactivate
+              </Button>
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
 
     <EmployeeCreateDialog v-model:open="createOpen" />
+    <ReactivateEmployeeDialog v-model:open="reactivateOpen" :employee="reactivateTarget" />
   </section>
 </template>

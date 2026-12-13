@@ -1,6 +1,12 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/vue-query";
 import { request } from "@/composables/useApi";
-import type { Employee, EmployeeCreate, EmployeeStatus } from "@/types/Settings/employee";
+import type {
+  Employee,
+  EmployeeCreate,
+  EmployeeReactivate,
+  EmployeeReactivateResult,
+  EmployeeStatus,
+} from "@/types/Settings/employee";
 
 export const employeeKeys = {
   list: (companyId: string, status: EmployeeStatus) => ["employees", companyId, status] as const,
@@ -28,6 +34,29 @@ export function useCreateEmployee() {
       Promise.all([
         qc.invalidateQueries({ queryKey: ["employees"] }),
         qc.invalidateQueries({ queryKey: ["employee-options"] }),
+      ]),
+  });
+}
+
+export function useReactivateEmployee() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: EmployeeReactivate }) =>
+      request<EmployeeReactivateResult>(`/employees/${id}/reactivate/`, {
+        method: "POST",
+        body,
+      }),
+    // They move from the Former list to Active, show up on the schedule,
+    // and reappear in the pickers.
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["employees"] }),
+        qc.invalidateQueries({ queryKey: ["employee-options"] }),
+        qc.invalidateQueries({ queryKey: ["week"] }),
+        // Removing teams closes their links, which changes team rosters and
+        // each team's member count.
+        qc.invalidateQueries({ queryKey: ["team"] }),
+        qc.invalidateQueries({ queryKey: ["teams"] }),
       ]),
   });
 }
