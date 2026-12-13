@@ -219,10 +219,14 @@ def _reactivate_in_transaction(
                effective), then close any pattern still running at the
                Monday on or before start_date. Patterns that covered
                their earlier stint are history and are kept.
-               Known limit: patterns are week-granular, so if they return
-               in the same week they left, a pattern that began that week
-               still covers that one week. It is ended after it, so it
-               doesn't run on into later weeks.
+
+    Patterns are week-granular. If they return in the same week they left,
+    the return Monday falls inside their earlier stint, so that Monday is
+    not used as a boundary: it would change shifts on days they already
+    worked. Instead the boundary is the following Monday. Consequences:
+      - resume: the copy starts the following Monday, so the return week
+        itself has no copied shifts.
+      - fresh: the earlier pattern still covers the return week, then ends.
     """
     locked = (
         Employee.objects.select_for_update(of=("self",))
@@ -281,6 +285,10 @@ def _reactivate_in_transaction(
     patterns_closed = 0
     pattern_resumed = False
     monday = _monday_on_or_before(start_date)
+    # Week-granular patterns can't start mid-week. When they return in the
+    # week they left, the return Monday is inside their earlier stint, so
+    # use the following Monday and leave those earlier days untouched.
+    boundary = monday + timedelta(days=7) if monday <= departed_on else monday
     if resume_pattern:
         latest = locked.patterns.order_by("-effective_from").first()
         # Open, or running into the return week: already covers them. If it
@@ -288,11 +296,11 @@ def _reactivate_in_transaction(
         if (
             latest is not None
             and latest.effective_to is not None
-            and latest.effective_to <= monday
+            and latest.effective_to <= boundary
         ):
             snapshot = ShiftPattern.objects.create(
                 employee=locked,
-                effective_from=monday,
+                effective_from=boundary,
                 cycle_weeks=latest.cycle_weeks,
             )
             Shift.objects.bulk_create(
@@ -310,20 +318,13 @@ def _reactivate_in_transaction(
         stale = locked.patterns.filter(effective_from__gt=departed_on)
         patterns_deleted = stale.count()
         stale.delete()
-        running = Q(effective_to__isnull=True) | Q(effective_to__gt=monday)
+        # Everything left started on or before their last day, so it is
+        # earlier than the boundary and ending it there is always valid.
         patterns_closed = (
-            locked.patterns.filter(effective_from__lt=monday)
-            .filter(running)
-            .update(effective_to=monday)
-        )
-        # Began in the week they left, so it still covers the return week
-        # (patterns are week-granular). End it after that one week.
-        next_monday = monday + timedelta(days=7)
-        patterns_closed += (
-            locked.patterns.filter(effective_from__gte=monday)
-            .filter(Q(effective_to__isnull=True) | Q(effective_to__gt=next_monday))
-            .update(effective_to=next_monday)
-        )
+            locked.patterns.filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gt=boundary)
+            )
+        ).update(effective_to=boundary)
 
     # -- linked user ---------------------------------------------------------
     user_reactivated = False

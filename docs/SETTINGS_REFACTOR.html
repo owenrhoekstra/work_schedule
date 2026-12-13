@@ -470,7 +470,7 @@
                     </li>
                     <li>
                         <strong>Schedule pattern</strong> — resume the previous
-                        pattern, or start without one.
+                        pattern, or don't carry it over.
                     </li>
                     <li>
                         <strong>Team</strong> — keep it, or remove them from all
@@ -510,9 +510,10 @@
                             never reopened, so history isn't rewritten. Starting
                             fresh deletes patterns that begin after the last day
                             (never effective) and closes any pattern still
-                            running at the Monday on or before the start date.
-                            Patterns from the earlier stint are history and are
-                            kept.
+                            running at the Monday on or before the start date
+                            (the following Monday when they return in the week
+                            they left; see the note below). Patterns from the
+                            earlier stint are history and are kept.
                         </li>
                         <li>
                             <strong>Linked user.</strong>
@@ -552,12 +553,16 @@
                     <li><code>404</code> — employee at another company.</li>
                 </ul>
                 <div class="note">
-                    <div class="label">Known limit</div>
-                    Patterns are week-granular. If someone returns in the same
-                    week they left, a pattern that began that week still covers
-                    that one week, even when "start without a pattern" is
-                    chosen. It is ended after the return week so it doesn't run
-                    on.
+                    <div class="label">Same-week return</div>
+                    Patterns are week-granular. If someone returns in the week
+                    they left, the return Monday falls inside their earlier
+                    stint, so it isn't used as a boundary (that would change
+                    shifts on days they already worked). The boundary is the
+                    following Monday instead. With <em>resume</em>, the copied
+                    pattern starts that Monday, so the return week has no copied
+                    shifts. With <em>don't carry over</em>, their earlier
+                    pattern still covers the return week and then ends. The
+                    dialog says so when the start date is in the week they left.
                 </div>
             </section>
 
@@ -1212,7 +1217,7 @@ POST   /api/v1/companies/&lt;id&gt;/memberships/&lt;uid&gt;/revoke-admin/   Revo
                     </li>
                     <li>
                         <strong>Same-week return pattern limit</strong> — see
-                        the known limit in <a href="#decisions">3.6</a>.
+                        the same-week note in <a href="#decisions">3.6</a>.
                     </li>
                 </ul>
             </section>

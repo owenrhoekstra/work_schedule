@@ -45,6 +45,18 @@ const formError = ref("");
 // error a dialog that has since been reopened for someone else.
 let submitToken = 0;
 
+// Patterns are week-granular, so returning in the week they left needs a
+// caveat. Monday-based; ISO dates compare correctly as strings.
+function mondayOf(iso: string) {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d.toLocaleDateString("en-CA");
+}
+const returnsInWeekTheyLeft = computed(() => {
+  const last = props.employee?.last_day;
+  return !!last && !!startDate.value && mondayOf(startDate.value) <= last;
+});
+
 const name = computed(() => {
   const e = props.employee;
   return e ? `${e.title ? `${e.title} ` : ""}${e.first_name} ${e.last_name}` : "";
@@ -165,14 +177,22 @@ async function submit() {
           <Label for="react-pattern">Schedule pattern</Label>
           <NativeSelect id="react-pattern" v-model="pattern" class="w-full">
             <option value="resume">Resume their previous pattern</option>
-            <option value="fresh">Start without a pattern</option>
+            <option value="fresh">Don't carry over their pattern</option>
           </NativeSelect>
           <p class="text-xs text-muted-foreground">
             <template v-if="pattern === 'resume'">
               Their last pattern carries on from the start date.
+              <template v-if="returnsInWeekTheyLeft">
+                They're returning in the week they left, so a copied pattern may only start the
+                following Monday.
+              </template>
             </template>
             <template v-else>
               Any pattern added after they left is deleted. Earlier ones stay in their history.
+              <template v-if="returnsInWeekTheyLeft">
+                They're returning in the week they left, so the pattern from their earlier stint
+                still covers that week and its shifts may show until the following Monday.
+              </template>
             </template>
           </p>
         </div>

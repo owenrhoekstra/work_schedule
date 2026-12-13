@@ -625,6 +625,25 @@ class ReactivateServiceTests(ReactivateBase):
         self.assertEqual(emp.patterns.count(), 1)
         self.assertFalse(result.pattern_resumed)
 
+    def test_resume_same_week_return_starts_the_copy_the_following_monday(self):
+        # Left Wednesday, back Friday. A copy starting that Monday would add
+        # default shifts to Monday to Wednesday of the earlier stint.
+        wednesday = _monday(self.today - timedelta(days=30)) + timedelta(days=2)
+        self.last_day = wednesday
+        emp = self.make_former()
+        closed_to = _monday(self.hired) + timedelta(days=28)
+        old = self._closed_pattern(emp, closed_to)
+        friday = wednesday + timedelta(days=2)
+
+        result = self.reactivate(emp, start_date=friday, resume_pattern=True)
+
+        old.refresh_from_db()
+        self.assertEqual(old.effective_to, closed_to)
+        self.assertTrue(result.pattern_resumed)
+        copy = emp.patterns.exclude(pk=old.pk).get()
+        self.assertEqual(copy.effective_from, _monday(friday) + timedelta(days=7))
+        self.assertFalse(emp.patterns.filter(effective_from=_monday(friday)).exists())
+
     def test_resume_leaves_an_open_pattern_alone(self):
         emp = self.make_former(with_pattern=True)
         result = self.reactivate(emp, resume_pattern=True)
@@ -689,6 +708,20 @@ class ReactivateServiceTests(ReactivateBase):
         self.assertEqual(pattern.effective_to, week_monday + timedelta(days=7))
         self.assertEqual(result.patterns_closed, 1)
         self.assertEqual(result.patterns_deleted, 0)
+
+    def test_fresh_same_week_return_keeps_the_earlier_stints_days(self):
+        # Their pattern covered Monday to Wednesday of the week they left.
+        # Closing it at that Monday would strip those worked days.
+        wednesday = _monday(self.today - timedelta(days=30)) + timedelta(days=2)
+        self.last_day = wednesday
+        emp = self.make_former(with_pattern=True)
+        friday = wednesday + timedelta(days=2)
+
+        self.reactivate(emp, start_date=friday, resume_pattern=False)
+
+        self.assertEqual(
+            emp.patterns.get().effective_to, _monday(friday) + timedelta(days=7)
+        )
 
     # -- linked user --------------------------------------------------------
 

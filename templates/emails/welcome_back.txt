@@ -3,7 +3,7 @@
 {{ employee_name }}, your manager has added you back to the team schedule,
 starting {{ start_date|date:"l, F j, Y" }}.
 
-Your account is ready. Sign in with the same username and password you used
+Your account is ready. Sign in with the same login method you used
 before:
 {{ login_url }}
 
