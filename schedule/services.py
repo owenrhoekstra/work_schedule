@@ -8,6 +8,7 @@ Companion to selectors.py (reads). Together they're the seam that lets
 HTML and API stay consistent as the SPA replaces Django templates.
 """
 
+import logging
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -19,8 +20,10 @@ from schedule.errors import FieldError, RuleError
 from schedule.models import Company
 
 from . import notifications
-from .models import Employee, EmploymentPeriod, ShiftOverride
+from .models import Employee, EmploymentPeriod, Shift, ShiftOverride, ShiftPattern
 from .scheduling import _cell_display, _ordinal, _parse_time
+
+logger = logging.getLogger(__name__)
 
 
 class OverrideError(Exception):
@@ -166,7 +169,7 @@ class ReactivateResult:
     teams_closed: int
     patterns_deleted: int
     patterns_closed: int
-    pattern_reopened: bool
+    pattern_resumed: bool
     notification_sent: bool = False
     notification_error: str | None = None
 
@@ -206,15 +209,20 @@ def _reactivate_in_transaction(
                deleted. They must be re-assigned afterwards.
 
     resume_pattern:
-      True  -> if the latest pattern was closed, reopen it
-               (effective_to = None). An open pattern is left alone.
+      True  -> an open pattern, or one that runs into the return week,
+               already covers them and is left alone. If the latest
+               pattern was closed before the return week, it is copied
+               forward as a new pattern starting that week. The closed
+               original is never reopened: that would add default shifts
+               to weeks it deliberately didn't cover.
       False -> delete patterns that start after their last day (never
                effective), then close any pattern still running at the
                Monday on or before start_date. Patterns that covered
                their earlier stint are history and are kept.
                Known limit: patterns are week-granular, so if they return
                in the same week they left, a pattern that began that week
-               still covers it.
+               still covers that one week. It is ended after it, so it
+               doesn't run on into later weeks.
     """
     locked = (
         Employee.objects.select_for_update(of=("self",))
@@ -271,22 +279,50 @@ def _reactivate_in_transaction(
     # -- patterns ------------------------------------------------------------
     patterns_deleted = 0
     patterns_closed = 0
-    pattern_reopened = False
+    pattern_resumed = False
+    monday = _monday_on_or_before(start_date)
     if resume_pattern:
         latest = locked.patterns.order_by("-effective_from").first()
-        if latest is not None and latest.effective_to is not None:
-            latest.effective_to = None
-            latest.save(update_fields=["effective_to"])
-            pattern_reopened = True
+        # Open, or running into the return week: already covers them. If it
+        # ended before then, copy it forward rather than reopening it.
+        if (
+            latest is not None
+            and latest.effective_to is not None
+            and latest.effective_to <= monday
+        ):
+            snapshot = ShiftPattern.objects.create(
+                employee=locked,
+                effective_from=monday,
+                cycle_weeks=latest.cycle_weeks,
+            )
+            Shift.objects.bulk_create(
+                Shift(
+                    pattern=snapshot,
+                    week_offset=shift.week_offset,
+                    day=shift.day,
+                    start_time=shift.start_time,
+                    end_time=shift.end_time,
+                )
+                for shift in latest.shifts.all()
+            )
+            pattern_resumed = True
     else:
         stale = locked.patterns.filter(effective_from__gt=departed_on)
         patterns_deleted = stale.count()
         stale.delete()
-        monday = _monday_on_or_before(start_date)
+        running = Q(effective_to__isnull=True) | Q(effective_to__gt=monday)
         patterns_closed = (
             locked.patterns.filter(effective_from__lt=monday)
-            .filter(Q(effective_to__isnull=True) | Q(effective_to__gt=monday))
+            .filter(running)
             .update(effective_to=monday)
+        )
+        # Began in the week they left, so it still covers the return week
+        # (patterns are week-granular). End it after that one week.
+        next_monday = monday + timedelta(days=7)
+        patterns_closed += (
+            locked.patterns.filter(effective_from__gte=monday)
+            .filter(Q(effective_to__isnull=True) | Q(effective_to__gt=next_monday))
+            .update(effective_to=next_monday)
         )
 
     # -- linked user ---------------------------------------------------------
@@ -303,7 +339,7 @@ def _reactivate_in_transaction(
         teams_closed=teams_closed,
         patterns_deleted=patterns_deleted,
         patterns_closed=patterns_closed,
-        pattern_reopened=pattern_reopened,
+        pattern_resumed=pattern_resumed,
     )
 
 
@@ -323,7 +359,8 @@ def reactivate_employee(
     The email goes out only after that transaction has committed, so a
     rollback can never leave someone emailed about a reactivation that
     didn't happen. A failed email never undoes the reactivation: the
-    outcome comes back on the result, like OverrideResult.
+    outcome comes back on the result, like OverrideResult, including
+    when sending raises.
 
     `notify` picks the template by account state. A linked user gets the
     welcome-back email (they already have a login). An employee with no
@@ -338,10 +375,20 @@ def reactivate_employee(
     )
     if notify:
         reactivated = result.employee
-        if reactivated.user_id:
-            ok, error = notifications.send_welcome_back_email(reactivated, start_date)
-        else:
-            ok, error = notifications.send_welcome_email(reactivated)
+        # The reactivation has committed. Whatever goes wrong sending (cache
+        # down, eligibility lookup, mail backend) is reported, never raised.
+        try:
+            if reactivated.user_id:
+                ok, error = notifications.send_welcome_back_email(
+                    reactivated, start_date
+                )
+            else:
+                ok, error = notifications.send_welcome_email(reactivated)
+        except Exception:
+            logger.exception(
+                "Reactivation email failed for employee %s", reactivated.pk
+            )
+            ok, error = False, "Could not send email. Please try again."
         result.notification_sent = ok
         result.notification_error = None if ok else error
     return result

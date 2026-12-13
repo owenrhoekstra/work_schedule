@@ -1,6 +1,5 @@
-"""Tests for /api/v1/employees/ and /api/v1/employees/options/."""
-
-"""Tests for employee reactivation (service + API).
+"""Tests for /api/v1/employees/ and /api/v1/employees/options/, plus employee
+reactivation (service + API).
 
 Service tests call services.reactivate_employee directly. API tests assume
 the router is mounted at /api/v1/employees/ and that a user with a single
@@ -9,10 +8,10 @@ suite has a helper that pins the session company, use it in `_post`.
 """
 
 import json
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from unittest import mock
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
 from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -25,7 +24,9 @@ from schedule.models import (
     Employee,
     EmployeeTeam,
     EmploymentPeriod,
+    Shift,
     ShiftPattern,
+    TeamMembership,
     Title,
 )
 from schedule.tests.factories import make_manager_user
@@ -572,26 +573,68 @@ class ReactivateServiceTests(ReactivateBase):
 
     # -- patterns: resume ---------------------------------------------------
 
-    def test_resume_reopens_a_closed_latest_pattern(self):
-        emp = self.make_former(with_pattern=True)
-        pattern = emp.patterns.get()
-        pattern.effective_to = _monday(self.last_day) + timedelta(days=7)
-        pattern.save()
+    def _closed_pattern(self, emp, closed_to, cycle_weeks=2):
+        pattern = ShiftPattern.objects.create(
+            employee=emp,
+            effective_from=_monday(self.hired),
+            effective_to=closed_to,
+            cycle_weeks=cycle_weeks,
+        )
+        Shift.objects.create(
+            pattern=pattern,
+            week_offset=1,
+            day=2,
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+        )
+        return pattern
+
+    def test_closed_pattern_is_copied_forward_not_reopened(self):
+        emp = self.make_former()
+        closed_to = _monday(self.hired) + timedelta(days=28)
+        old = self._closed_pattern(emp, closed_to)
+
+        result = self.reactivate(emp, resume_pattern=True)
+
+        old.refresh_from_db()
+        self.assertEqual(old.effective_to, closed_to)  # history untouched
+        new = emp.patterns.get(effective_from=_monday(self.today))
+        self.assertIsNone(new.effective_to)
+        self.assertEqual(new.cycle_weeks, 2)
+        self.assertEqual(
+            list(
+                new.shifts.values_list("week_offset", "day", "start_time", "end_time")
+            ),
+            [(1, 2, time(9, 0), time(17, 0))],
+        )
+        self.assertTrue(result.pattern_resumed)
+
+    def test_original_keeps_its_own_shifts(self):
+        emp = self.make_former()
+        old = self._closed_pattern(emp, _monday(self.hired) + timedelta(days=28))
+        self.reactivate(emp, resume_pattern=True)
+        self.assertEqual(old.shifts.count(), 1)
+
+    def test_pattern_running_into_the_return_week_is_left_alone(self):
+        emp = self.make_former()
+        runs_to = _monday(self.today) + timedelta(days=7)
+        pattern = self._closed_pattern(emp, runs_to)
         result = self.reactivate(emp, resume_pattern=True)
         pattern.refresh_from_db()
-        self.assertIsNone(pattern.effective_to)
-        self.assertTrue(result.pattern_reopened)
+        self.assertEqual(pattern.effective_to, runs_to)
+        self.assertEqual(emp.patterns.count(), 1)
+        self.assertFalse(result.pattern_resumed)
 
     def test_resume_leaves_an_open_pattern_alone(self):
         emp = self.make_former(with_pattern=True)
         result = self.reactivate(emp, resume_pattern=True)
         self.assertIsNone(emp.patterns.get().effective_to)
-        self.assertFalse(result.pattern_reopened)
+        self.assertFalse(result.pattern_resumed)
 
     def test_resume_with_no_patterns_is_a_noop(self):
         emp = self.make_former()
         result = self.reactivate(emp, resume_pattern=True)
-        self.assertFalse(result.pattern_reopened)
+        self.assertFalse(result.pattern_resumed)
 
     # -- patterns: fresh ----------------------------------------------------
 
@@ -630,6 +673,22 @@ class ReactivateServiceTests(ReactivateBase):
         start = self.today + timedelta(days=10)
         self.reactivate(emp, start_date=start, resume_pattern=False)
         self.assertEqual(emp.patterns.get().effective_to, _monday(start))
+
+    def test_fresh_ends_a_pattern_that_began_the_week_they_left(self):
+        # Left on a Wednesday, back that Friday: the same Monday-to-Saturday week.
+        wednesday = _monday(self.today - timedelta(days=30)) + timedelta(days=2)
+        self.last_day = wednesday
+        emp = self.make_former()
+        friday = wednesday + timedelta(days=2)
+        week_monday = _monday(friday)
+        pattern = ShiftPattern.objects.create(employee=emp, effective_from=week_monday)
+
+        result = self.reactivate(emp, start_date=friday, resume_pattern=False)
+
+        pattern.refresh_from_db()
+        self.assertEqual(pattern.effective_to, week_monday + timedelta(days=7))
+        self.assertEqual(result.patterns_closed, 1)
+        self.assertEqual(result.patterns_deleted, 0)
 
     # -- linked user --------------------------------------------------------
 
@@ -748,6 +807,62 @@ class ReactivateApiTests(ReactivateBase):
         res = self._post(self.admin, emp.pk)
         self.assertEqual(res.status_code, 409)
 
+    # -- authorization paths ------------------------------------------------
+    # None of these users is in the Platform Admin group, so each one
+    # exercises the company-admin check on its own.
+
+    def _plain_user(self, username, role="member"):
+        user = User.objects.create_user(
+            username, password="pass", email=f"{username}@example.com"
+        )
+        CompanyMembership.objects.create(
+            user=user, company=self.company, role=role, status="active"
+        )
+        return user
+
+    def _grant(self, user, *codenames):
+        for codename in codenames:
+            user.user_permissions.add(
+                Permission.objects.get(
+                    codename=codename, content_type__app_label="schedule"
+                )
+            )
+
+    def _assert_still_former(self, emp):
+        emp.refresh_from_db()
+        self.assertFalse(emp.is_active)
+        self.assertEqual(emp.last_day, self.last_day)
+        self.assertFalse(emp.periods.filter(end_date__isnull=True).exists())
+
+    def test_company_admin_with_the_perm_is_allowed(self):
+        admin = self._plain_user("planner", role="admin")
+        self._grant(admin, "delete_employee")
+        self.assertFalse(admin.groups.filter(name="Platform Admin").exists())
+        emp = self.make_former()
+        res = self._post(admin, emp.pk)
+        self.assertEqual(res.status_code, 200, res.content)
+        emp.refresh_from_db()
+        self.assertTrue(emp.is_active)
+
+    def test_company_admin_without_the_perm_is_forbidden(self):
+        admin = self._plain_user("bareadmin", role="admin")
+        emp = self.make_former()
+        res = self._post(admin, emp.pk)
+        self.assertEqual(res.status_code, 403)
+        self._assert_still_former(emp)
+
+    def test_team_admin_with_the_perm_is_forbidden(self):
+        team = make_team(company=self.company)
+        team_admin = self._plain_user("teamlead", role="member")
+        self._grant(team_admin, "delete_employee")
+        TeamMembership.objects.create(
+            user=team_admin, team=team, role="admin", valid_from=self.hired
+        )
+        emp = self.make_former()
+        res = self._post(team_admin, emp.pk)
+        self.assertEqual(res.status_code, 403)
+        self._assert_still_former(emp)
+
 
 class NotifyBase(TestCase):
     def setUp(self):
@@ -852,6 +967,19 @@ class ReactivateNotifyServiceTests(NotifyBase):
             self.reactivate(emp, notify=True)
         self.assertTrue(seen["user_active"])
         self.assertIsNone(seen["last_day"])
+
+    def test_email_exception_is_reported_not_raised(self):
+        emp = self.make_linked_former()
+        with mock.patch(WELCOME_BACK, side_effect=RuntimeError("cache down")):
+            with self.assertLogs("schedule.services", level="ERROR"):
+                result = self.reactivate(emp, notify=True)
+        self.assertFalse(result.notification_sent)
+        self.assertEqual(
+            result.notification_error, "Could not send email. Please try again."
+        )
+        emp.refresh_from_db()
+        self.assertTrue(emp.is_active)
+        self.assertIsNone(emp.last_day)
 
 
 @override_settings(CACHES=_LOCMEM_CACHES)

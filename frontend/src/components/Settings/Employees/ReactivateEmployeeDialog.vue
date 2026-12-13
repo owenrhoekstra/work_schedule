@@ -40,6 +40,11 @@ const notify = ref(false);
 const errors = ref<Record<string, string>>({});
 const formError = ref("");
 
+// Bumped on every open and every submit. A request only touches the form
+// while its token is still current, so a slow response can't close or
+// error a dialog that has since been reopened for someone else.
+let submitToken = 0;
+
 const name = computed(() => {
   const e = props.employee;
   return e ? `${e.title ? `${e.title} ` : ""}${e.first_name} ${e.last_name}` : "";
@@ -51,6 +56,7 @@ const earliest = computed(() =>
 
 watch(open, (isOpen) => {
   if (!isOpen) return;
+  submitToken++;
   startDate.value = today();
   pattern.value = "resume";
   teams.value = "keep";
@@ -67,30 +73,43 @@ const a11y = (field: string) => ({
 async function submit() {
   const emp = props.employee;
   if (!emp) return;
+
+  const token = ++submitToken;
+  const ownsForm = () => token === submitToken;
+  // Capture everything the messages need now. The checkboxes stay editable
+  // while the request runs, and the dialog can reopen for another employee.
+  const sent = {
+    employeeName: name.value,
+    startDate: startDate.value,
+    resumePattern: pattern.value === "resume",
+    keepTeams: teams.value === "keep",
+    notify: notify.value,
+  };
+
   errors.value = {};
   formError.value = "";
   try {
     const result = await reactivate.mutateAsync({
       id: emp.id,
       body: {
-        start_date: startDate.value,
-        resume_pattern: pattern.value === "resume",
-        keep_teams: teams.value === "keep",
-        notify: notify.value,
+        start_date: sent.startDate,
+        resume_pattern: sent.resumePattern,
+        keep_teams: sent.keepTeams,
+        notify: sent.notify,
       },
     });
-    open.value = false;
+    if (ownsForm()) open.value = false;
 
     const notes: string[] = [];
-    if (teams.value === "clear" && emp.team_name) {
+    if (!sent.keepTeams && emp.team_name) {
       notes.push("Assign a team to put them on the schedule.");
     }
     if (result.user_reactivated) notes.push("Their login was turned back on.");
-    if (notify.value && result.notification_sent) notes.push(`Email sent to ${emp.email}.`);
+    if (sent.notify && result.notification_sent) notes.push(`Email sent to ${emp.email}.`);
 
     // No redirect: the employee page is still Django, so opening it is a
     // full page load the person should choose.
-    toast.success(`${name.value} reactivated`, {
+    toast.success(`${sent.employeeName} reactivated`, {
       description: notes.join(" ") || undefined,
       action: {
         label: "Open employee",
@@ -99,10 +118,11 @@ async function submit() {
     });
     // The reactivation succeeded either way; a failed email is a warning,
     // not an error, and the admin can follow up another way.
-    if (notify.value && !result.notification_sent) {
+    if (sent.notify && !result.notification_sent) {
       toast.warning(result.notification_error ?? "The email couldn't be sent.");
     }
   } catch (e) {
+    if (!ownsForm()) return;
     if (e instanceof ApiError && e.status === 422) {
       errors.value = Object.fromEntries(fieldErrorsFromApi(e.data));
       const first = Object.keys(errors.value)[0];

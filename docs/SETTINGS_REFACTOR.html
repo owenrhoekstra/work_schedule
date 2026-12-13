@@ -503,12 +503,16 @@
                             grants) is never touched.
                         </li>
                         <li>
-                            <strong>Patterns.</strong> Resume reopens the latest
-                            pattern if it was closed. Starting fresh deletes
-                            patterns that begin after the last day (never
-                            effective) and closes any pattern still running at
-                            the Monday on or before the start date. Patterns
-                            from the earlier stint are history and are kept.
+                            <strong>Patterns.</strong> Resume leaves an open
+                            pattern alone. If the latest pattern was closed
+                            before the return week, it is copied forward as a
+                            new pattern from that week; the closed original is
+                            never reopened, so history isn't rewritten. Starting
+                            fresh deletes patterns that begin after the last day
+                            (never effective) and closes any pattern still
+                            running at the Monday on or before the start date.
+                            Patterns from the earlier stint are history and are
+                            kept.
                         </li>
                         <li>
                             <strong>Linked user.</strong>
@@ -551,7 +555,9 @@
                     <div class="label">Known limit</div>
                     Patterns are week-granular. If someone returns in the same
                     week they left, a pattern that began that week still covers
-                    it, even when "start without a pattern" is chosen.
+                    that one week, even when "start without a pattern" is
+                    chosen. It is ended after the return week so it doesn't run
+                    on.
                 </div>
             </section>
 
