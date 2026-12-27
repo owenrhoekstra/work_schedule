@@ -16,11 +16,19 @@ from django.db import transaction
 from django.db.models import Max, Q
 from django.utils import timezone
 
+from schedule.admin_grants import grant_member_baseline_perms
 from schedule.errors import FieldError, RuleError
 from schedule.models import Company
 
 from . import notifications
-from .models import Employee, EmploymentPeriod, Shift, ShiftOverride, ShiftPattern
+from .models import (
+    CompanyMembership,
+    Employee,
+    EmploymentPeriod,
+    Shift,
+    ShiftOverride,
+    ShiftPattern,
+)
 from .scheduling import _cell_display, _ordinal, _parse_time
 
 logger = logging.getLogger(__name__)
@@ -333,6 +341,14 @@ def _reactivate_in_transaction(
         user.is_active = True
         user.save(update_fields=["is_active"])
         user_reactivated = True
+
+    if user is not None:
+        CompanyMembership.objects.get_or_create(
+            user=user,
+            company_id=locked.company_id,
+            defaults={"role": "member", "status": "active"},
+        )
+        grant_member_baseline_perms(user)
 
     return ReactivateResult(
         employee=locked,
