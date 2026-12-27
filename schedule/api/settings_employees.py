@@ -22,7 +22,7 @@ from ninja.errors import HttpError
 
 from schedule import services
 from schedule.errors import FieldError
-from schedule.models import Employee, Title
+from schedule.models import CompanyMembership, Employee, Title
 from schedule.selectors import (
     _employee_list_row,
     employees_for_list,
@@ -167,6 +167,12 @@ def create_employee(request, payload: EmployeeCreate):
                 title=title,
                 user=linked_user,
             )
+            if linked_user:
+                CompanyMembership.objects.get_or_create(
+                    user=linked_user,
+                    company=company,
+                    defaults={"role": "member", "status": "pending"},
+                )
     except IntegrityError:
         raise FieldError("email", "Another employee already uses this email.")
 

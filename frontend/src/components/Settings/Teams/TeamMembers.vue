@@ -55,7 +55,7 @@ const remove = (m: TeamMember) => run(unassign.mutateAsync(m.employee_id));
           Employees scheduled on this team, and their roles.
         </p>
       </div>
-      <Button v-if="manage" type="button" variant="outline" @click="assignOpen = true">
+      <Button v-if="manage && members" type="button" variant="outline" @click="assignOpen = true">
         Assign employee
       </Button>
     </header>
@@ -64,6 +64,7 @@ const remove = (m: TeamMember) => run(unassign.mutateAsync(m.employee_id));
 
     <Skeleton v-if="isPending" class="h-24 w-full" aria-busy="true" />
 
+    <FormAlert v-else-if="!members">Couldn't load members. Refresh to try again.</FormAlert>
     <p v-else-if="!members?.length" class="rounded-lg border p-6 text-sm text-muted-foreground">
       No one is on this team yet.
     </p>
@@ -78,7 +79,7 @@ const remove = (m: TeamMember) => run(unassign.mutateAsync(m.employee_id));
         <NativeSelect
           :aria-label="`Role for ${m.name}`"
           :model-value="m.role_id ?? ''"
-          :disabled="!manage || busy"
+          :disabled="!manage || busy || !roles"
           @update:model-value="(v) => changeRole(m, v ?? '')"
         >
           <option value="">No role</option>

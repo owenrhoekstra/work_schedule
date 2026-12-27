@@ -480,7 +480,7 @@ def _employee_week_row(employee, week_start, overrides_by_employee, day_override
         "id": str(employee.id),
         "first_name": employee.first_name,
         "last_name": employee.last_name,
-        "display_name": f"{employee.first_name} {employee.last_name}".strip(),
+        "display_name": str(employee),
         "team_name": default_team.team.name if default_team else None,
         "team_order": default_team.team.display_order if default_team else None,
         "team_role_name": (
@@ -617,7 +617,9 @@ def week_schedule_for_scope(company, week_start, scope, viewer, team=None):
 
     day_overrides = {
         o.date: o
-        for o in DayOverride.objects.filter(date__in=week_dates, company=company)
+        for o in DayOverride.objects.filter(
+            date__in=week_dates, company=company, team__isnull=True
+        )
     }
 
     overrides_by_employee = {}
@@ -654,7 +656,9 @@ def week_row_for(company, employee, week_start):
     week_dates = [week_start + timedelta(days=d) for d in DAYS]
     day_overrides = {
         o.date: o
-        for o in DayOverride.objects.filter(date__in=week_dates, company=company)
+        for o in DayOverride.objects.filter(
+            date__in=week_dates, company=company, team__isnull=True
+        )
     }
     overrides_by_employee = {}
     for override in ShiftOverride.objects.filter(

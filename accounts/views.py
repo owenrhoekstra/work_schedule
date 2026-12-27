@@ -410,7 +410,7 @@ def company_picker(request):
     if not memberships:
         return redirect("waiting")
 
-    if len(memberships) == 1:
+    if len(memberships) == 1 and not request.session.get("company_repick"):
         request.session["company_id"] = str(memberships[0].company_id)
         return redirect("schedule_spa")
 
@@ -418,6 +418,7 @@ def company_picker(request):
         company_id = request.POST.get("company_id", "").strip()
         if any(str(m.company_id) == company_id for m in memberships):
             request.session["company_id"] = company_id
+            request.session.pop("company_repick", None)
             return redirect("schedule_spa")
         messages.error(request, "Please choose a company.")
 
@@ -580,7 +581,7 @@ class OTPGatedPasswordChangeView(PasswordChangeView):
             return False
         try:
             ts = datetime.fromisoformat(raw)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return False
         if timezone.is_naive(ts):
             ts = timezone.make_aware(ts)

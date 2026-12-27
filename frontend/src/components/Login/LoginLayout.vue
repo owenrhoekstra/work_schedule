@@ -1,6 +1,8 @@
 <!-- components/Login/LoginLayout.vue -->
 <script setup lang="ts">
-const appName = import.meta.env.VITE_APP_NAME;
+import { appName as getAppName } from "@/lib/appName";
+
+const appName = getAppName();
 </script>
 
 <template>
@@ -30,7 +32,9 @@ const appName = import.meta.env.VITE_APP_NAME;
           next shift<br class="hidden md:block" />
           at a glance.
         </p>
-        <p class="hidden max-w-xs text-base text-brand-indigo/80 md:block dark:text-brand-offwhite/80">
+        <p
+          class="hidden max-w-xs text-base text-brand-indigo/80 md:block dark:text-brand-offwhite/80"
+        >
           Sign in to see what's coming up and keep your week sorted.
         </p>
       </div>

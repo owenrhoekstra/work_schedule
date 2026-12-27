@@ -14,13 +14,13 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
+import { useSettingsAccess } from "@/composables/Settings/useSettingsAccess";
 import { format12, formatDateMedium } from "@/lib/format";
 import {
   employeeQueryOptions,
   useEmployeeFlagMutation,
   useSendWelcomeMutation,
 } from "@/queries/Schedule/employee.ts";
-import { meQueryOptions } from "@/queries/me";
 import type { WeekEmployee } from "@/types/Schedule/week.ts";
 
 const showDialog = ref(false);
@@ -28,10 +28,11 @@ const showDialog = ref(false);
 const props = defineProps<{ employee: WeekEmployee | null }>();
 const open = defineModel<boolean>("open", { required: true });
 
-const { data: me } = useQuery(meQueryOptions());
-const canViewEmployee = computed(
-  () => me.value?.permissions.includes("schedule.view_employee") ?? false,
-);
+const { companyAdmin } = useSettingsAccess();
+const canOpenProfile = computed(() => {
+  const lastDay = props.employee?.last_day;
+  return companyAdmin.value && (!lastDay || lastDay >= new Date().toLocaleDateString("en-CA"));
+});
 
 const id = computed(() => props.employee?.id ?? null);
 const { data: detail, isPending, isError } = useQuery(employeeQueryOptions(id));
@@ -181,7 +182,7 @@ const profileUrl = computed(() => `/schedule/employees/${id.value}/defaults/`);
         />
       </div>
 
-      <SheetFooter class="mt-auto border-t p-4" v-if="canViewEmployee">
+      <SheetFooter class="mt-auto border-t p-4" v-if="canOpenProfile">
         <Button as-child class="w-full">
           <a :href="profileUrl">
             Open full profile

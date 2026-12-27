@@ -85,7 +85,7 @@ class TenantMiddleware:
             if session_id:
                 try:
                     return Company.objects.get(pk=session_id)
-                except (Company.DoesNotExist, ValueError):
+                except Company.DoesNotExist, ValueError:
                     request.session.pop("company_id", None)
             return Company.objects.order_by("id").first()
 
@@ -102,6 +102,10 @@ class TenantMiddleware:
             # Clear and refuse to auto-substitute — the user must
             # explicitly re-pick from the picker.
             request.session.pop("company_id", None)
+            request.session["company_repick"] = True
+            return None
+
+        if request.session.get("company_repick"):
             return None
 
         # Session never set. Auto-select when exactly one viable
@@ -130,7 +134,7 @@ class TenantMiddleware:
 
         try:
             return Team.objects.get(pk=session_id, company=company)
-        except (Team.DoesNotExist, ValueError):
+        except Team.DoesNotExist, ValueError:
             request.session.pop("team_id", None)
             return None
 

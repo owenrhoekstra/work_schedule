@@ -130,6 +130,7 @@ export function useOverrideMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: ["override"],
     mutationFn: (vars: OverrideVars) =>
       api.post<OverrideResponse>(`/schedule/overrides/${vars.employeeId}/${vars.date}/`, {
         action: vars.action,
@@ -180,6 +181,12 @@ export function useOverrideMutation() {
       );
       if (vars.notify && !data.notification_sent && data.notification_error) {
         toast.error(`Notification not sent: ${data.notification_error}`);
+      }
+    },
+    // Overlapping saves can return out of order, so refetch once the last one ends.
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: ["override"] }) === 1) {
+        void queryClient.invalidateQueries({ queryKey: ["week"] });
       }
     },
   });

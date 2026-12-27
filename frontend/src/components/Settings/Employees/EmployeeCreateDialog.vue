@@ -81,8 +81,8 @@ async function submit() {
         <DialogHeader>
           <DialogTitle>Add employee</DialogTitle>
           <DialogDescription>
-            Assign them to a team afterwards from the team's page.
-            They won't appear on the schedule until you assign them to a team.
+            Assign them to a team afterwards from the team's page. This person won't appear in team
+            views until you assign them a team.
           </DialogDescription>
         </DialogHeader>
 

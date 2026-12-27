@@ -34,6 +34,7 @@ export function useCreateEmployee() {
       Promise.all([
         qc.invalidateQueries({ queryKey: ["employees"] }),
         qc.invalidateQueries({ queryKey: ["employee-options"] }),
+        qc.invalidateQueries({ queryKey: ["week"] }),
       ]),
   });
 }

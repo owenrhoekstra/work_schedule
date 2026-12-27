@@ -76,6 +76,7 @@ const del = (r: TeamRole) => run(remove.mutateAsync(r.id));
 
     <Skeleton v-if="isPending" class="h-24 w-full" aria-busy="true" />
 
+    <FormAlert v-else-if="!roles">Couldn't load roles. Refresh to try again.</FormAlert>
     <p v-else-if="!roles?.length" class="rounded-lg border p-6 text-sm text-muted-foreground">
       No roles yet.
     </p>
@@ -118,7 +119,7 @@ const del = (r: TeamRole) => run(remove.mutateAsync(r.id));
       </li>
     </ol>
 
-    <form v-if="manage" class="mt-4 space-y-2" novalidate @submit.prevent="add">
+    <form v-if="manage && roles" class="mt-4 space-y-2" novalidate @submit.prevent="add">
       <Label for="new-role-name">Add a role</Label>
       <div class="flex gap-2">
         <Input

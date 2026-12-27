@@ -114,7 +114,7 @@ async function submit() {
 
     const notes: string[] = [];
     if (!sent.keepTeams && emp.team_name) {
-      notes.push("Assign a team to put them on the schedule.");
+      notes.push("Assign a team to show them in team views.");
     }
     if (result.user_reactivated) notes.push("Their login was turned back on.");
     if (sent.notify && result.notification_sent) notes.push(`Email sent to ${emp.email}.`);
@@ -204,7 +204,7 @@ async function submit() {
             <option value="clear">Remove from all teams</option>
           </NativeSelect>
           <p v-if="teams === 'clear'" class="text-xs text-muted-foreground">
-            They won't appear on the schedule until you assign a team.
+            They won't appear in team views until you assign a team.
           </p>
         </div>
 

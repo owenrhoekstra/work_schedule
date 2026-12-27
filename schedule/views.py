@@ -238,7 +238,9 @@ def _build_schedule_rows(week_start, company, employee_pk=None):
         employees = sort_employees_for_schedule(employees)
     day_overrides = {
         o.date: o
-        for o in DayOverride.objects.filter(date__in=week_dates, company=company)
+        for o in DayOverride.objects.filter(
+            date__in=week_dates, company=company, team__isnull=True
+        )
     }
 
     overrides_by_employee = {}

@@ -23,6 +23,8 @@ const companyId = computed(() => me.value?.current_company_id ?? null);
 
 type SortKey = "name" | "team" | "role" | "start_date" | "last_day";
 
+const today = new Date().toLocaleDateString("en-CA");
+
 const columns: Array<{ key: SortKey; label: string }> = [
   { key: "name", label: "Name" },
   { key: "team", label: "Team" },
@@ -201,17 +203,19 @@ const emptyMessage = computed(() =>
             <td class="px-4 py-3">
               <!-- Full page load: the employee page is a Django template, not a Vue route. -->
               <a
+                v-if="!e.last_day || e.last_day >= today"
                 :href="`/schedule/employees/${e.id}/defaults/`"
                 class="rounded-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 {{ fullName(e) }}
               </a>
+              <span v-else class="font-medium">{{ fullName(e) }}</span>
               <p class="text-xs text-muted-foreground">{{ e.email }}</p>
             </td>
             <td class="px-4 py-3">
               <span v-if="e.team_name">{{ e.team_name }}</span>
               <span v-else class="text-amber-700 dark:text-amber-400">
-                No team<span class="sr-only"> (not shown on the schedule)</span>
+                No team<span class="sr-only"> (not shown in team views)</span>
               </span>
             </td>
             <td class="px-4 py-3">

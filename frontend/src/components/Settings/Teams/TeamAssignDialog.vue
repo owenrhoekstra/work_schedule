@@ -98,9 +98,11 @@ async function submit() {
               {{
                 isPending
                   ? "Loading…"
-                  : available.length
-                    ? "Choose an employee"
-                    : "Everyone is already on this team"
+                  : !employees
+                    ? "Couldn't load employees"
+                    : available.length
+                      ? "Choose an employee"
+                      : "Everyone is already on this team"
               }}
             </option>
             <option v-for="e in available" :key="e.id" :value="e.id">{{ e.name }}</option>
@@ -138,7 +140,7 @@ async function submit() {
           >
             Cancel
           </Button>
-          <Button type="submit" :disabled="assign.isPending.value || isPending">
+          <Button type="submit" :disabled="assign.isPending.value || !employees">
             {{ assign.isPending.value ? "Assigning…" : "Assign" }}
           </Button>
         </DialogFooter>

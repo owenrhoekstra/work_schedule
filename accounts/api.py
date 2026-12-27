@@ -161,6 +161,7 @@ def select_company(request, payload: SelectCompanyRequest):
             if request.session.get("company_id") != company_id:
                 request.session.pop("team_id", None)
             request.session["company_id"] = company_id
+            request.session.pop("company_repick", None)
             return {"ok": True}
 
     return {"ok": False, "error": "No access to that company."}

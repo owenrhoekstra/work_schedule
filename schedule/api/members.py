@@ -104,6 +104,9 @@ def approve_membership(request, company_id: UUID, user_id: str):
         m.status = CompanyMembership.STATUS_ACTIVE
         m.role = CompanyMembership.ROLE_MEMBER
         m.save(update_fields=["status", "role"])
+        if not m.user.is_active:
+            m.user.is_active = True
+            m.user.save(update_fields=["is_active"])
         grant_member_baseline_perms(m.user)
     return _row_for(company, user_id)
 

@@ -38,7 +38,12 @@ async function remove(a: TeamAdmin) {
         <h3 id="admins-heading" class="text-lg font-semibold">Admins</h3>
         <p class="text-sm text-muted-foreground">People who can manage this team.</p>
       </div>
-      <Button v-if="companyAdmin" type="button" variant="outline" @click="grantOpen = true">
+      <Button
+        v-if="companyAdmin && admins"
+        type="button"
+        variant="outline"
+        @click="grantOpen = true"
+      >
         Grant admin
       </Button>
     </header>
@@ -47,6 +52,7 @@ async function remove(a: TeamAdmin) {
 
     <Skeleton v-if="isPending" class="h-16 w-full" aria-busy="true" />
 
+    <FormAlert v-else-if="!admins">Couldn't load admins. Refresh to try again.</FormAlert>
     <p v-else-if="!admins?.length" class="rounded-lg border p-6 text-sm text-muted-foreground">
       No team admins. Company admins can still manage this team.
     </p>
@@ -71,6 +77,11 @@ async function remove(a: TeamAdmin) {
       </li>
     </ul>
 
-    <TeamGrantAdminDialog v-model:open="grantOpen" :team-id="teamId" :taken-ids="takenIds" />
+    <TeamGrantAdminDialog
+      v-if="companyAdmin"
+      v-model:open="grantOpen"
+      :team-id="teamId"
+      :taken-ids="takenIds"
+    />
   </section>
 </template>

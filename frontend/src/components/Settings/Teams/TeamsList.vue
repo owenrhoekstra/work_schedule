@@ -43,7 +43,7 @@ async function toggle(team: Team, value: boolean) {
   try {
     await update.mutateAsync({
       id: team.id,
-      body: { name: team.name, allow_member_view_all: value },
+      body: { allow_member_view_all: value },
     });
   } catch (e) {
     error.value = apiMessage(e);

@@ -8,6 +8,7 @@ import { createAppRouter } from "./router/app";
 import { createLoginRouter } from "./router/login";
 import "./assets/theme.css";
 import { configureApi } from "@/composables/useApi";
+import { appName } from "@/lib/appName";
 
 configureApi({
   baseUrl: "/api/v1",
@@ -52,7 +53,7 @@ const router = isLoginPath(window.location.pathname) ? createLoginRouter() : cre
 
 // One title hook for both routers — the two trees share the app name.
 router.afterEach((to) => {
-  const app = import.meta.env.VITE_APP_NAME || "Docket";
+  const app = appName();
   document.title = to.meta.title ? `${app} - ${to.meta.title}` : app;
 });
 

@@ -4,6 +4,7 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="app-name" content="{{ app_name }}" />
         <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}" />
         <title>Log in — {{ app_name }}</title>
         <script>
@@ -13,7 +14,7 @@
         </script>
         {% vite_asset 'src/main.ts' %}
     </head>
-    <body class="min-h-screen bg-brand-offwhite font-sans">
+    <body class="min-h-screen bg-background font-sans">
         <div id="app"></div>
         <script>
             window.__LOGIN_CONFIG__ = {

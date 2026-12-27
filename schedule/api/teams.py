@@ -220,6 +220,9 @@ def update_team(request, team_id: str, payload: TeamUpdate):
 
     try:
         with transaction.atomic():
+            # Lock the company before the team row, so both moves queue here.
+            if payload.position is not None:
+                lock_scope(team.company)
             if changed:
                 team.save(update_fields=changed)
             if payload.position is not None:
@@ -417,6 +420,9 @@ def grant_admin(request, team_id: str, payload: GrantAdminBody):
 
     try:
         with transaction.atomic():
+            TeamMembership.objects.filter(
+                user=user, team=team, role="member", valid_to__isnull=True
+            ).update(valid_to=timezone.localdate())
             TeamMembership.objects.create(
                 user=user,
                 team=team,

@@ -29,6 +29,8 @@ prod yet, so editing in place is safe.
 """
 
 from django.db import migrations
+from django.db.models import Q
+from django.utils import timezone
 
 
 def backfill_staff_memberships(apps, schema_editor):
@@ -39,7 +41,10 @@ def backfill_staff_memberships(apps, schema_editor):
     created_pending = 0
 
     for emp in (
-        Employee.objects.filter(is_active=True, user__isnull=False)
+        Employee.objects.filter(
+            Q(is_active=True) | Q(last_day__gte=timezone.localdate()),
+            user__isnull=False,
+        )
         .select_related("user", "company")
         .iterator()
     ):

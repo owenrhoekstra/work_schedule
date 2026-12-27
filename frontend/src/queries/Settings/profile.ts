@@ -41,6 +41,18 @@ export function useUpdateProfile() {
     mutationFn: (body: ProfileUpdate) => request<Profile>("/me/", { method: "PATCH", body }),
     onSuccess: (profile) => {
       qc.setQueryData(profileKeys.detail, profile);
+      // Your name also appears on the schedule, rosters and pickers.
+      for (const key of [
+        "week",
+        "employee",
+        "employees",
+        "employee-options",
+        "team",
+        "members",
+        "user-options",
+      ]) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
       // Sync the MenuBar greeting. Email flows back unchanged (PATCH
       // doesn't accept it, but the response includes it so we keep the
       // cache coherent).

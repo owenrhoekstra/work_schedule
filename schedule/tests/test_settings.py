@@ -5,9 +5,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from schedule.models import Company
-
 from .factories import (
+    make_company,
     make_employee,
     make_management_user,
     make_staff_user,
@@ -25,8 +24,9 @@ def make_manager():
 @override_settings(CACHES=_LOCMEM_CACHES)
 class DeactivationViewTests(TestCase):
     def setUp(self):
+        self.company = make_company()
         self.client.force_login(make_manager())
-        self.emp = make_employee()
+        self.emp = make_employee(company=self.company)
 
     def test_immediate_deactivation_flips_user(self):
         user = make_staff_user("victim")
@@ -88,42 +88,36 @@ class DeactivationViewTests(TestCase):
         user.refresh_from_db()
         self.assertTrue(user.is_active)
 
+    def test_deactivate_closes_only_this_companys_periods(self):
+        other = make_company(name="Other")
+        person = User.objects.create_user("shared", password="x")
+        emp_here = make_employee(
+            email="shared@example.com", company=self.company, user=person
+        )
+        emp_there = make_employee(
+            email="shared@example.com", company=other, user=person
+        )
 
-def test_deactivate_closes_only_this_companys_periods(self):
-    other = Company.objects.create(
-        name="Other", slug="other", cycle_epoch=self.company.cycle_epoch
-    )
-    person = User.objects.create_user("shared", password="x")
-    emp_here = make_employee(company=self.company, user=person)
-    emp_there = make_employee(company=other, user=person)
+        self.client.post(
+            reverse("settings_deactivate_employee", args=[emp_here.pk]),
+            {"last_day": (timezone.localdate() + timedelta(days=1)).isoformat()},
+        )
 
-    manager = make_management_user()
-    self.client.force_login(manager)
-    self.client.post(
-        reverse("settings_deactivate_employee", args=[emp_here.pk]),
-        {"last_day": (timezone.localdate() + timedelta(days=1)).isoformat()},
-    )
+        self.assertEqual(emp_here.periods.filter(end_date__isnull=True).count(), 0)
+        self.assertEqual(emp_there.periods.filter(end_date__isnull=True).count(), 1)
+        emp_there.refresh_from_db()
+        self.assertTrue(emp_there.is_active)
 
-    self.assertEqual(emp_here.periods.filter(end_date__isnull=True).count(), 0)
-    self.assertEqual(emp_there.periods.filter(end_date__isnull=True).count(), 1)
-    emp_there.refresh_from_db()
-    self.assertTrue(emp_there.is_active)
+    def test_deactivate_other_company_employee_404s_and_changes_nothing(self):
+        outsider = make_employee(company=make_company(name="Other"))
 
+        resp = self.client.post(
+            reverse("settings_deactivate_employee", args=[outsider.pk]),
+            {"last_day": timezone.localdate().isoformat()},
+        )
 
-def test_deactivate_other_company_employee_404s_and_changes_nothing(self):
-    other = Company.objects.create(
-        name="Other", slug="other", cycle_epoch=self.company.cycle_epoch
-    )
-    outsider = make_employee(company=other)
-
-    self.client.force_login(make_management_user())
-    resp = self.client.post(
-        reverse("settings_deactivate_employee", args=[outsider.pk]),
-        {"last_day": timezone.localdate().isoformat()},
-    )
-
-    self.assertEqual(resp.status_code, 404)
-    self.assertEqual(outsider.periods.filter(end_date__isnull=True).count(), 1)
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(outsider.periods.filter(end_date__isnull=True).count(), 1)
 
 
 @override_settings(CACHES=_LOCMEM_CACHES)
