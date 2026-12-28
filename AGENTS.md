@@ -152,6 +152,8 @@ Cross-tenant access is a security bug.
 - `/accounts/` and `/api/v1/` are exempt from the picker redirect.
 - Middleware order matters: `HTMXLoginRedirectMiddleware` above
   `TenantMiddleware` above `EmployeeDeactivationMiddleware`.
+- `get_client_ip` trusts `CF-Connecting-IP`. This is safe only because the app
+  is reachable solely through Cloudflare Tunnel. Revisit if that changes.
 
 ### Accounts
 

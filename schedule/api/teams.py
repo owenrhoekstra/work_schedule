@@ -534,19 +534,23 @@ def update_role(request, team_id: str, role_id: str, payload: TeamRoleUpdate):
     except TeamRole.DoesNotExist, ValueError, DjangoValidationError:
         raise HttpError(404, "Role not found.")
 
-    if payload.name is not None:
-        name = _clean_role_name(payload.name)
-        if (
-            TeamRole.objects.filter(team=team, name__iexact=name)
-            .exclude(pk=role.pk)
-            .exists()
-        ):
-            raise FieldError("name", "This team already has a role with that name.")
-        role.name = name
-        role.save(update_fields=["name"])
+    with transaction.atomic():
+        # Lock the team before writing any of its roles.
+        lock_scope(team)
 
-    if payload.position is not None:
-        move_to_position(team, team.team_roles, role, payload.position)
+        if payload.name is not None:
+            name = _clean_role_name(payload.name)
+            if (
+                TeamRole.objects.filter(team=team, name__iexact=name)
+                .exclude(pk=role.pk)
+                .exists()
+            ):
+                raise FieldError("name", "This team already has a role with that name.")
+            role.name = name
+            role.save(update_fields=["name"])
+
+        if payload.position is not None:
+            move_to_position(team, team.team_roles, role, payload.position)
 
     sorted_roles = list(team.team_roles.order_by("display_order", "name"))
     position = next(i for i, r in enumerate(sorted_roles) if r.pk == role.pk)

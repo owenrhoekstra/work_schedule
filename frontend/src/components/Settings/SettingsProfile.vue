@@ -17,7 +17,7 @@ const update = useUpdateProfile();
 const { values, isDirty, saving, saved, submit, reset, formError, fieldErrors } = useSettingsForm({
   source: profile,
   fields: ["first_name", "last_name"],
-  save: (v) => update.mutateAsync(v),
+  save: (_changes, all) => update.mutateAsync(all),
 });
 
 const a11y = (field: keyof typeof fieldErrors) => ({

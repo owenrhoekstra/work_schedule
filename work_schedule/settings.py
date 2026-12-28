@@ -99,7 +99,7 @@ TEMPLATES = [
                 "accounts.context_processors.auth_flags",
                 "accounts.context_processors.oidc_enabled",
                 "work_schedule.context_processors.app_name",
-                "work_schedule.context_processors.company_name"
+                "work_schedule.context_processors.company_name",
             ],
         },
     },
@@ -320,8 +320,12 @@ if SECURE:
 # a real provider.
 # ---------------------------------------------------------------------------
 
-OIDC_OP_BASE_URL = os.environ.get("OIDC_OP_BASE_URL", "").rstrip("/")
-OIDC_RP_CLIENT_ID = os.environ.get("OIDC_RP_CLIENT_ID", "")
+# Deliberate kill switch: env vars alone must not enable OIDC.
+OIDC_ALLOWED = False
+OIDC_OP_BASE_URL = (
+    os.environ.get("OIDC_OP_BASE_URL", "").rstrip("/") if OIDC_ALLOWED else ""
+)
+OIDC_RP_CLIENT_ID = os.environ.get("OIDC_RP_CLIENT_ID", "") if OIDC_ALLOWED else ""
 OIDC_RP_CLIENT_SECRET = ""
 OIDC_USE_PKCE = True
 OIDC_RP_SIGN_ALGO = "RS256"

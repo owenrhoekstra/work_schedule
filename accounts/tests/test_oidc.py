@@ -111,6 +111,14 @@ class OIDCBackendTests(TestCase):
         identity = OIDCIdentity.objects.get(user=user, subject="sub-1")
         self.assertIsNotNone(identity.last_login_at)
 
+    def test_verify_claims_requires_verified_email(self):
+        claims = {"email": "a@example.com"}
+        self.assertTrue(self.backend.verify_claims({**claims, "email_verified": True}))
+        self.assertFalse(
+            self.backend.verify_claims({**claims, "email_verified": False})
+        )
+        self.assertFalse(self.backend.verify_claims(claims))
+
 
 @override_settings(CACHES=_LOCMEM_CACHES)
 class OIDCContextProcessorTests(TestCase):

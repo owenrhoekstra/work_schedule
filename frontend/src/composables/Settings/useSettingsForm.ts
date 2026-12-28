@@ -9,7 +9,7 @@ interface Options<S extends object, K extends keyof S & string> {
   /** The editable subset of S. Anything else (id, counts...) is never sent. */
   fields: readonly K[];
   /** Resolve on success; throw (ApiError) on failure. */
-  save: (values: Pick<S, K>) => Promise<unknown>;
+  save: (changes: Partial<Pick<S, K>>, all: Pick<S, K>) => Promise<unknown>;
 }
 
 export function useSettingsForm<S extends object, K extends keyof S & string>(opts: Options<S, K>) {
@@ -62,7 +62,13 @@ export function useSettingsForm<S extends object, K extends keyof S & string>(op
     saved.value = false;
     saving.value = true;
     try {
-      await save({ ...values } as Pick<S, K>);
+      const all = { ...values } as Pick<S, K>;
+      const base = baseline.value as S | null;
+      const changes: Partial<Pick<S, K>> = {};
+      for (const f of fields) {
+        if (!base || all[f] !== base[f]) changes[f] = all[f];
+      }
+      await save(changes, all);
       reset(); // pick up server normalisation (trimmed name...)
       saved.value = true;
     } catch (e) {

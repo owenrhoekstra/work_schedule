@@ -7,4 +7,4 @@ export interface Company {
 }
 
 // What the form is allowed to send.
-export type CompanyUpdate = Omit<Company, "id">;
+export type CompanyUpdate = Partial<Omit<Company, "id">>;

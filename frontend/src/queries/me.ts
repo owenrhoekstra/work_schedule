@@ -66,6 +66,13 @@ export function canManageTeam(me: CurrentUser, teamId: string): boolean {
 export const meQueryOptions = () =>
   queryOptions({
     queryKey: ["me"],
-    queryFn: () => useApi().get<CurrentUser>("/me/"),
+    queryFn: async () => {
+      const me = await useApi().get<CurrentUser>("/me/");
+      // Access to the chosen company ended: only an explicit pick recovers.
+      if (!me.current_company_id && me.companies.length > 0) {
+        window.location.assign("/accounts/company-picker/");
+      }
+      return me;
+    },
     staleTime: 30_000,
   });

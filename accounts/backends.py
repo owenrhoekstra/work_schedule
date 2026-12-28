@@ -143,6 +143,10 @@ class DocketOIDCBackend(OIDCAuthenticationBackend):
             candidate = f"{base}{suffix}"
         return candidate
 
+    def verify_claims(self, claims):
+        # Email links accounts, so the provider must have verified it.
+        return super().verify_claims(claims) and claims.get("email_verified") is True
+
     def get_or_create_user(self, access_token, id_token, payload):
         """Ensure `iss` and `sub` are on `user_info` before the rest of
         the flow runs.
