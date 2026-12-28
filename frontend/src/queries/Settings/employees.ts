@@ -59,6 +59,7 @@ export function useReactivateEmployee() {
         // Removing teams closes their links, which changes team rosters and
         // each team's member count.
         qc.invalidateQueries({ queryKey: ["team"] }),
+        qc.invalidateQueries({ queryKey: ["teams"] }),
         // Reactivating a linked account can restore its membership.
         qc.invalidateQueries({ queryKey: ["members"] }),
         qc.invalidateQueries({ queryKey: ["user-options"] }),

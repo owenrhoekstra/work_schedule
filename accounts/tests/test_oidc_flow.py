@@ -202,6 +202,35 @@ class OIDCCallbackFlowTests(TestCase):
         self.assertFalse(User.objects.filter(email="stranger@example.com").exists())
         self.assertEqual(resp.status_code, 302)
 
+    def _unverified_claims(self, email):
+        """Claims with email_verified false, then missing entirely."""
+        false = {**_claims(email), "email_verified": False}
+        missing = _claims(email)
+        del missing["email_verified"]
+        return (false, missing)
+
+    def test_unverified_email_cannot_take_an_existing_account(self):
+        email = "victim@example.com"
+        User.objects.create_user(username="victim", email=email)
+
+        for claims in self._unverified_claims(email):
+            self._run_flow(claims)
+
+            self.assertNotIn("_auth_user_id", self.client.session)
+            self.assertFalse(OIDCIdentity.objects.exists())
+
+    def test_unverified_email_cannot_claim_an_invitation(self):
+        email = "invited@example.com"
+        emp = make_employee(email=email, company=self.company)
+
+        for claims in self._unverified_claims(email):
+            self._run_flow(claims)
+
+            self.assertNotIn("_auth_user_id", self.client.session)
+            self.assertFalse(User.objects.filter(email=email).exists())
+            emp.refresh_from_db()
+            self.assertIsNone(emp.user_id)
+
     def test_state_mismatch_rejected(self):
         """The library raises SuspiciousOperation on state mismatch,
         which Django turns into a 400. That's the correct defensive
