@@ -1,0 +1,28 @@
+{% load static django_vite %}
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="app-name" content="{{ app_name }}" />
+        <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}" />
+        <title>Log in — {{ app_name }}</title>
+        <script>
+            const t = localStorage.getItem("theme");
+            if (t === "light" || t === "dark")
+                document.documentElement.classList.add(t);
+        </script>
+        {% vite_asset 'src/main.ts' %}
+    </head>
+    <body class="min-h-screen bg-background font-sans">
+        <div id="app"></div>
+        <script>
+            window.__LOGIN_CONFIG__ = {
+                oidcEnabled: {{ oidc_enabled|yesno:"true,false" }},
+                oidcUrl: "{% url 'oidc_authentication_init' %}?next={% url 'company_picker' %}",
+                loginUrl: "/api/v1/accounts/login/",
+                csrfToken: "{{ csrf_token }}"
+            };
+        </script>
+    </body>
+</html>

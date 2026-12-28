@@ -14,7 +14,9 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from schedule.models import Employee, Role, ShiftPattern
+from schedule.models import ShiftPattern
+
+from .factories import make_company, make_employee, make_team_role
 
 _LOCMEM_CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
@@ -33,16 +35,17 @@ class DeletePatternTests(TestCase):
         )
         self.client.force_login(self.user)
 
-        self.role = Role.objects.create(name="Test Role")
-        self.employee = Employee.objects.create(
+        self.company = make_company()
+        self.role = make_team_role(company=self.company)
+        self.employee = make_employee(
+            email="test@example.com",
+            company=self.company,
+            start_date=_monday(timezone.localdate()) - timedelta(weeks=8),
             first_name="Test",
             last_name="Employee",
             role=self.role,
-            email="test@example.com",
-            start_date=_monday(timezone.localdate()) - timedelta(weeks=8),
         )
-        # ensure_employee_has_pattern created a starter pattern. Drop it
-        # so the three patterns below are the only ones in play.
+        # Defensive: make sure the three patterns below are the only ones.
         self.employee.patterns.all().delete()
 
         self.wk0 = _monday(timezone.localdate()) - timedelta(weeks=8)
@@ -73,9 +76,7 @@ class DeletePatternTests(TestCase):
         response = self.client.post(url)
         self.assertEqual(response.status_code, 302)
 
-        self.assertFalse(
-            ShiftPattern.objects.filter(pk=self.pattern_b.pk).exists()
-        )
+        self.assertFalse(ShiftPattern.objects.filter(pk=self.pattern_b.pk).exists())
         self.pattern_a.refresh_from_db()
         self.assertEqual(self.pattern_a.effective_to, self.wk2)
 
@@ -95,6 +96,4 @@ class DeletePatternTests(TestCase):
         url = reverse("delete_pattern", args=[self.pattern_a.pk])
         self.client.post(url)
 
-        self.assertTrue(
-            ShiftPattern.objects.filter(pk=self.pattern_a.pk).exists()
-        )
+        self.assertTrue(ShiftPattern.objects.filter(pk=self.pattern_a.pk).exists())

@@ -28,7 +28,7 @@ from schedule.models import ShiftPattern
 from .factories import (
     make_employee,
     make_management_user,
-    make_role,
+    make_team_role,
     make_staff_user,
 )
 
@@ -48,7 +48,7 @@ def _manager(client):
 class EmployeeDetailsGetTests(TestCase):
     def setUp(self):
         _manager(self.client)
-        self.role = make_role(name="Receptionist", order=20)
+        self.role = make_team_role(name="Receptionist", order=20)
         self.emp = make_employee(role=self.role)
 
     def test_staff_without_management_gets_403(self):
@@ -77,7 +77,7 @@ class EmployeeDetailsGetTests(TestCase):
 class EmployeeDetailsPostTests(TestCase):
     def setUp(self):
         _manager(self.client)
-        self.role = make_role(name="Receptionist", order=20)
+        self.role = make_team_role(name="Receptionist", order=20)
         self.emp = make_employee(role=self.role, with_pattern=True)
 
     def post_identity(self, **overrides):
@@ -194,7 +194,7 @@ class DeactivationRedirectTests(TestCase):
             {"last_day": (timezone.localdate() + timedelta(days=7)).isoformat()},
         )
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.url, reverse("settings_home"))
+        self.assertEqual(resp.url, reverse("schedule_spa"))
 
     def test_unknown_next_falls_back_to_settings_home(self):
         resp = self.client.post(
@@ -205,7 +205,7 @@ class DeactivationRedirectTests(TestCase):
             },
         )
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.url, reverse("settings_home"))
+        self.assertEqual(resp.url, reverse("schedule_spa"))
 
     def test_immediate_deactivation_overrides_employee_defaults_target(self):
         # Session 9 (CodeRabbit): an immediate deactivation puts the
@@ -220,7 +220,7 @@ class DeactivationRedirectTests(TestCase):
             },
         )
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.url, reverse("settings_home"))
+        self.assertEqual(resp.url, reverse("schedule_spa"))
 
     def test_future_deactivation_honours_employee_defaults_target(self):
         # Non-immediate deactivation: last_day is in the future, so
@@ -310,7 +310,7 @@ class CancelDeactivationNextTests(TestCase):
             {},
         )
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.url, reverse("settings_home"))
+        self.assertEqual(resp.url, reverse("schedule_spa"))
 
     def test_cancel_clears_last_day_and_reopens_period(self):
         self.client.post(
@@ -335,7 +335,7 @@ class EmployeeDetailsWritePermissionTests(TestCase):
     """
 
     def setUp(self):
-        self.role = make_role(name="Receptionist", order=20)
+        self.role = make_team_role(name="Receptionist", order=20)
         self.emp = make_employee(role=self.role)
 
         # view_employee + Management group, but NOT change_employee.

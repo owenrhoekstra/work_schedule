@@ -8,67 +8,104 @@ the boring middle of the road.
 Session 8: make_employee no longer creates a ShiftPattern
 automatically (the app no longer does either). Tests opt in with
 with_pattern=True or cycle_weeks=N.
+
+Branch A: roles moved from Employee.role to EmployeeTeam.role (per-team
+TeamRole). make_employee still accepts role=<TeamRole> as a convenience
+and creates the EmployeeTeam link for you.
 """
 
+import uuid
 from datetime import date, timedelta
 
 from django.contrib.auth.models import Group, Permission, User
+from django.utils import timezone
 
-from schedule.models import Employee, Role, ShiftPattern, Title
+from schedule.models import (
+    Company,
+    CompanyMembership,
+    Employee,
+    EmployeeTeam,
+    ShiftPattern,
+    Team,
+    TeamRole,
+    Title,
+)
 
 
-def make_role(name="Staff", order=10):
-    """Return a Role, creating it if needed.
+def make_company(name="Test Company", slug=None):
+    """Create a Company. Slug is unique per call unless explicitly given."""
+    if slug is None:
+        slug = f"test-company-{uuid.uuid4().hex[:8]}"
+    return Company.objects.create(
+        name=name,
+        slug=slug,
+        site_url="https://test.example.com",
+        app_name=name,
+        cycle_epoch=date(2026, 1, 5),
+    )
 
-    Idempotent — repeated calls with the same name return the same row.
-    """
-    role, _ = Role.objects.get_or_create(name=name, defaults={"display_order": order})
+
+def make_team(company=None, name="Test Team"):
+    company = company or Company.objects.first() or make_company()
+    team, _ = Team.objects.get_or_create(company=company, name=name)
+    return team
+
+
+def make_team_role(name="Receptionist", order=0, team=None, company=None):
+    team = team or make_team(company=company)
+    role, _ = TeamRole.objects.get_or_create(
+        team=team, name=name, defaults={"display_order": order}
+    )
     return role
 
 
-def make_title(name="Dr."):
+def make_title(name="Dr.", company=None, team=None):
     """Return a Title, creating it if needed."""
-    title, _ = Title.objects.get_or_create(name=name)
+    company = company or Company.objects.first() or make_company()
+    title, _ = Title.objects.get_or_create(name=name, company=company, team=team)
     return title
 
 
 def make_employee(
     email="test@example.com",
-    role=None,
+    company=None,
     start_date=None,
     with_pattern=False,
     **kwargs,
 ):
-    """Create an Employee, optionally with an empty starting ShiftPattern.
-
-    Post-Session 8, Employee creation no longer auto-creates a pattern
-    — matching the app, where new hires have no schedule until a
-    manager sets one up. Tests that need a pattern opt in.
-
-    Args:
-        with_pattern: create an empty open-ended ShiftPattern anchored
-            to the Monday of start_date. Defaults to False.
-        cycle_weeks: shorthand for with_pattern=True with the given
-            cycle length (1–4). Passing this kwarg at all implies
-            with_pattern=True, including cycle_weeks=1.
-
-    Any remaining kwargs are passed through to Employee.objects.create.
-    """
+    role = kwargs.pop("role", None)
     cycle_weeks = kwargs.pop("cycle_weeks", None)
     if cycle_weeks is not None:
         with_pattern = True
     if cycle_weeks is None:
         cycle_weeks = 1
 
-    role = role or make_role()
+    if start_date is None:
+        start_date = timezone.localdate()
+        # Clamp Sunday to Saturday. The schedule week is Mon-Sat
+        # (DAYS = [0..5]); on Sunday, timezone.localdate() is AFTER the
+        # current week's Saturday, so _employees_for_week excludes
+        # the employee. Tests using the default start_date pass on
+        # Mon-Sat and would fail on Sunday without this clamp.
+        if start_date.weekday() == 6:
+            start_date -= timedelta(days=1)
+
+    company = company or Company.objects.first() or make_company()
     employee = Employee.objects.create(
         first_name=kwargs.pop("first_name", "Test"),
         last_name=kwargs.pop("last_name", "User"),
         email=email,
-        role=role,
-        start_date=start_date or date.today(),
+        company=company,
+        start_date=start_date,
         **kwargs,
     )
+
+    if role is not None:
+        EmployeeTeam.objects.update_or_create(
+            employee=employee,
+            team=role.team,
+            defaults={"role": role, "is_default": True, "valid_from": start_date},
+        )
 
     if with_pattern:
         anchor = employee.start_date - timedelta(days=employee.start_date.weekday())
@@ -81,61 +118,99 @@ def make_employee(
     return employee
 
 
-def make_superuser(username="admin"):
-    """Create a superuser with a known password ("pass")."""
-    return User.objects.create_superuser(
+def make_superuser(username="admin", company=None):
+    """Superuser. Auto-joins the test's company (creating one if none)."""
+    user = User.objects.create_superuser(
         username=username, password="pass", email=f"{username}@example.com"
     )
+    company = company or Company.objects.order_by("id").first() or make_company()
+    CompanyMembership.objects.create(
+        user=user, company=company, role="admin", status="active"
+    )
+    return user
 
 
-def make_staff_user(username="staff"):
-    """A user with only schedule.view_shift — the minimum to view the schedule."""
+def make_staff_user(username="staff", company=None):
+    """view_shift only. Member role — NOT a company admin."""
     user = User.objects.create_user(
         username=username, password="pass", email=f"{username}@example.com"
     )
     user.user_permissions.add(Permission.objects.get(codename="view_shift"))
+    company = company or Company.objects.order_by("id").first() or make_company()
+    CompanyMembership.objects.create(
+        user=user, company=company, role="member", status="active"
+    )
     return user
 
 
-def make_manager_user(username="manager"):
-    """A user with every schedule permission but no superuser flag.
+def make_member_user(username="member", company=None):
+    """A plain authed user with an active membership but NO schedule perms."""
+    user = User.objects.create_user(
+        username=username, password="pass", email=f"{username}@example.com"
+    )
+    company = company or Company.objects.order_by("id").first() or make_company()
+    CompanyMembership.objects.create(
+        user=user, company=company, role="member", status="active"
+    )
+    return user
 
-    Grants all current schedule permissions via queryset, so new
-    permissions added to the app are automatically granted here.
-    This matters post-SEC-006: `settings_*` views are gated on both
-    `management_required` AND `permission_required("schedule.X")`,
-    so "manager" users need the underlying perms too.
 
-    Note: `management_required` checks group membership by name
-    ("Management"), not permissions. Tests that need to hit management
-    views must additionally add this user to a Management group — see
-    `make_management_user` below.
-    """
+def make_viewer_user(username="viewer", company=None):
+    """Authenticated company member with view_shift but no write permissions."""
+    user = User.objects.create_user(
+        username=username,
+        password="pass",
+        email=f"{username}@example.com",
+    )
+    perm = Permission.objects.get(
+        codename="view_shift",
+        content_type__app_label="schedule",
+    )
+    user.user_permissions.add(perm)
+    company = company or Company.objects.order_by("id").first() or make_company()
+    CompanyMembership.objects.create(
+        user=user,
+        company=company,
+        role="member",
+        status="active",
+    )
+    return user
+
+
+def make_manager_user(username="manager", company=None):
+    """All schedule perms, member role. Perm-only user — fails
+    company_admin_required. Use make_management_user for admin."""
     user = User.objects.create_user(
         username=username, password="pass", email=f"{username}@example.com"
     )
     user.user_permissions.set(
         Permission.objects.filter(content_type__app_label="schedule")
     )
+    company = company or Company.objects.order_by("id").first() or make_company()
+    CompanyMembership.objects.create(
+        user=user, company=company, role="member", status="active"
+    )
     return user
 
 
-def make_management_user(username="management"):
-    """A user with every schedule permission AND Management group membership.
-
-    Required shape for views gated on both `management_required` and
-    `permission_required` (SEC-006). Most write views and all settings
-    views now require this combination. `make_manager_user` alone is
-    insufficient — it grants the perms but not the Management group.
-    """
-
-    user = make_manager_user(username)
-    mgmt, _ = Group.objects.get_or_create(name="Management")
+def make_management_user(username="management", company=None):
+    """All schedule perms + admin membership + Platform Admin group."""
+    user = User.objects.create_user(
+        username=username, password="pass", email=f"{username}@example.com"
+    )
+    user.user_permissions.set(
+        Permission.objects.filter(content_type__app_label="schedule")
+    )
+    company = company or Company.objects.order_by("id").first() or make_company()
+    CompanyMembership.objects.create(
+        user=user, company=company, role="admin", status="active"
+    )
+    mgmt, _ = Group.objects.get_or_create(name="Platform Admin")
     user.groups.add(mgmt)
     return user
 
 
 def next_monday(today=None):
     """The Monday of next week, relative to `today` (defaults to today)."""
-    today = today or date.today()
+    today = today or timezone.localdate()
     return today + timedelta(days=7 - today.weekday())

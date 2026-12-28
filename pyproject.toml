@@ -5,7 +5,7 @@ description = "Work schedule app"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "django>=6.1.1",
+    "django>=6.1.4",
     "psycopg[binary]>=3.3.6",
     "python-dotenv>=1.2.3",
     "argon2-cffi>=25.1.0",
@@ -17,6 +17,9 @@ dependencies = [
     "redis[hiredis]>=8.1.0",
     "django-anymail[resend]>=15.2",
     "qrcode>=8.2",
+    "django-ninja>=1.8.0",
+    "mozilla-django-oidc>=5.0.2",
+    "django-vite>=3.2.0",
 ]
 
 [tool.uv]
@@ -25,6 +28,7 @@ package = false
 [dependency-groups]
 dev = [
     "coverage>=7.16.2",
+    "freezegun>=1.5.5",
 ]
 
 [tool.coverage.run]

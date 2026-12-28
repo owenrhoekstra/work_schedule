@@ -1,10 +1,11 @@
-from datetime import date, timedelta
+from datetime import date
 
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from schedule.models import EmploymentPeriod
 
-from .factories import make_employee, make_staff_user
+from .factories import make_employee
 
 
 class EmploymentPeriodSignalTests(TestCase):
@@ -30,41 +31,20 @@ class EmploymentPeriodSignalTests(TestCase):
         emp.save()
         self.assertEqual(emp.periods.count(), 1)
 
-    def test_manually_created_period_is_not_duplicated_on_save(self):
+    def test_resave_does_not_create_another_period(self):
         emp = make_employee()
-        # Simulate a second period being added by reactivation
+        # Close the signal's period so a second open one is legal.
+        emp.periods.update(end_date=date(2029, 12, 31))
         EmploymentPeriod.objects.create(
             employee=emp, start_date=date(2030, 1, 1), end_date=None
         )
         emp.save()
         self.assertEqual(emp.periods.count(), 2)
 
-
-class UserSyncSignalTests(TestCase):
-    def test_name_change_mirrors_to_user(self):
-        user = make_staff_user()
-        emp = make_employee(email=user.email)
-        emp.user = user
-        emp.save()
-        emp.first_name = "Changed"
-        emp.last_name = "New"
-        emp.save()
-        user.refresh_from_db()
-        self.assertEqual(user.first_name, "Changed")
-        self.assertEqual(user.last_name, "New")
-
-    def test_email_change_mirrors_to_user(self):
-        user = make_staff_user()
-        emp = make_employee(email=user.email)
-        emp.user = user
-        emp.save()
-        emp.email = "newemail@example.com"
-        emp.save()
-        user.refresh_from_db()
-        self.assertEqual(user.email, "newemail@example.com")
-
-    def test_employee_without_user_does_not_error(self):
-        emp = make_employee()
-        emp.first_name = "Changed"
-        emp.save()  # Should not raise
-        self.assertEqual(emp.user_id, None)
+    def test_second_open_period_is_rejected(self):
+        emp = make_employee()  # signal already created one open period
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            EmploymentPeriod.objects.create(
+                employee=emp, start_date=date(2030, 1, 1), end_date=None
+            )
+        self.assertEqual(emp.periods.filter(end_date__isnull=True).count(), 1)

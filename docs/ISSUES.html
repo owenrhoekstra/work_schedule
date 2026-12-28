@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Issues</title>
+        <style>
+            :root {
+                --bg: #fff;
+                --fg: #1a1a1a;
+                --muted: #666;
+                --line: #ddd;
+                --code: #f2f2f2;
+            }
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --bg: #161616;
+                    --fg: #e6e6e6;
+                    --muted: #999;
+                    --line: #333;
+                    --code: #242424;
+                }
+            }
+            body {
+                background: var(--bg);
+                color: var(--fg);
+                font:
+                    16px/1.55 system-ui,
+                    sans-serif;
+                max-width: 50rem;
+                margin: 2rem auto;
+                padding: 0 1rem;
+            }
+            h1,
+            h2,
+            h3 {
+                line-height: 1.25;
+            }
+            h2 {
+                border-bottom: 1px solid var(--line);
+                padding-bottom: 0.25rem;
+                margin-top: 2.5rem;
+            }
+            h3 {
+                margin-top: 2rem;
+            }
+            code {
+                background: var(--code);
+                padding: 0.1em 0.3em;
+                border-radius: 3px;
+                font-size: 0.92em;
+            }
+            ul {
+                padding-left: 1.25rem;
+            }
+            li {
+                margin: 0.25rem 0;
+            }
+            .muted {
+                color: var(--muted);
+            }
+        </style>
+    </head>
+    <body>
+        <h1>Issues</h1>
+        <p>Persistent queue of items to tackle in a future branch.</p>
+
+        <h2>Model</h2>
+        <ul>
+            <li>
+                <strong>Scope:</strong> follow-ups flagged on a branch (usually
+                from <code>FIXED.md</code> entries), plus items from
+                <code>UX_BACKLOG.md</code> that have “matured”, i.e. you’ve
+                decided they’re worth a session rather than just a wishlist
+                entry.
+            </li>
+            <li>
+                <strong>Lifecycle:</strong> items stay here until a branch picks
+                them up. When a branch starts work on an item, it moves
+                <strong>out of here</strong> and <strong>into</strong> that
+                branch’s <code>worklog/BUGREPORT.md</code> (bug-shaped) or
+                <code>UX_BACKLOG.md</code> (UX-shaped), where it flows through
+                the normal branch lifecycle.
+            </li>
+            <li>
+                <strong>Not GitHub Issues.</strong> This file is the tracking
+                surface. If you ever need external visibility (team,
+                stakeholders), mirror selectively, but don’t force that ceremony
+                on yourself now.
+            </li>
+            <li>
+                <strong>Ordering:</strong> within each section, roughly by
+                priority then age. No ID scheme. Reference the source
+                (FIXED-###, UX-###) as a breadcrumb, but each item must stand on
+                its own.
+            </li>
+        </ul>
+
+        <h2>Open</h2>
+
+        <h3>Reactivate / cancel activates pending-approval accounts</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> CodeRabbit finding #5, reviewed during
+                SEC-006 sweep. Still open after the multi-tenancy branch.
+            </li>
+            <li>
+                <strong>Problem:</strong>
+                <code>settings_cancel_deactivation</code> and
+                <code>settings_reactivate_employee</code> both set
+                <code>User.is_active = True</code> on the linked user. This
+                activates accounts created via signup but never approved through
+                <code>approve_account</code>
+                (<code>auth.change_user</code>-gated). Employment state and
+                account-approval state share the same flag, so a Management user
+                without <code>auth.change_user</code> can approve accounts
+                through employment restoration.
+            </li>
+            <li>
+                <strong>Possible directions:</strong>
+                <ul>
+                    <li>
+                        Add a distinct <code>approved_at</code> field to
+                        <code>User</code> (or
+                        <code>Employee.is_approved</code>).
+                        <code>approve_account</code> sets it. Cancel /
+                        reactivate restore <code>is_active</code> only for
+                        already-approved accounts; unapproved accounts stay
+                        inactive with a “pending approval” note to management.
+                    </li>
+                    <li>
+                        Require <code>auth.change_user</code> on the activation
+                        branch of the two employment-restoration views when the
+                        account was never approved.
+                    </li>
+                    <li>
+                        Heuristic (fragile):
+                        <code>user.groups.filter(name="Staff").exists()</code>,
+                        since the Staff group is granted by
+                        <code>approve_account</code>. Not recommended as the
+                        real fix.
+                    </li>
+                </ul>
+            </li>
+            <li>
+                <strong>Priority:</strong> Medium. Not a live exploit (the views
+                are company-admin / Management-gated) but a privilege-confusion
+                issue. The real fix is the <code>approved_at</code> field plus a
+                data migration to set it for existing active accounts.
+            </li>
+            <li>
+                <strong>Target:</strong> own branch. Not part of
+                pre-prod-cleanup, not in SEC-006 scope.
+            </li>
+        </ul>
+
+        <h3>Teams UI</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> Session 11 item 4. Models exist; UI
+                deferred.
+            </li>
+            <li>
+                <strong>Scope:</strong>
+                <ul>
+                    <li>Team CRUD (company-admin-gated)</li>
+                    <li>Team membership CRUD (team admin assignment)</li>
+                    <li>Employee ↔ Team assignment UI</li>
+                    <li>
+                        <code>request.team</code> resolution in TenantMiddleware
+                        (session or auto-resolve)
+                    </li>
+                    <li>Team picker for team admins</li>
+                    <li>
+                        Team-scoped day-override resolver (<code
+                            >DayOverride.team</code
+                        >
+                        column exists)
+                    </li>
+                    <li><code>Team.allow_member_view_all</code> behavior</li>
+                    <li><code>Employee.show_team_schedules</code> toggle</li>
+                    <li>Stacked schedules for multi-team employees</li>
+                </ul>
+            </li>
+            <li>
+                <strong>Priority:</strong> Medium. Blocks per-company
+                <code>send_email(company=)</code> and any behavior that needs a
+                <code>request.team</code> context.
+            </li>
+            <li>
+                <strong>Target:</strong> own branch. Probably 2–3 sub-branches.
+            </li>
+        </ul>
+
+        <h3>
+            Home dual-serve (<code>GET /api/v1/home/</code>,
+            <code>GET /api/v1/me/</code>, Vue home view)
+        </h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> Session 14 noted that login is the only
+                Vue page so far.
+            </li>
+            <li>
+                <strong>Scope:</strong>
+                <ul>
+                    <li>
+                        Extract
+                        <code
+                            >schedule/selectors.py::schedule_for_week(company,
+                            week_start, viewer)</code
+                        >
+                    </li>
+                    <li>
+                        <code>/api/v1/me/</code>: session user + memberships +
+                        current company
+                    </li>
+                    <li>
+                        <code>/api/v1/home/</code>: week schedule JSON, matching
+                        <code>frontend/src/types/schedule.ts</code>
+                    </li>
+                    <li>
+                        Vue <code>Home.vue</code> view with week picker,
+                        replacing <code>schedule/home.html</code>
+                    </li>
+                    <li>Frontend tests for the home view</li>
+                </ul>
+            </li>
+            <li>
+                <strong>Priority:</strong> Medium. First non-login Vue page
+                establishes the dual-serve pattern for every subsequent feature.
+            </li>
+            <li><strong>Target:</strong> own branch.</li>
+        </ul>
+
+        <h3>Per-company <code>send_email(company=)</code></h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> Session 15 item 3. Deferred because
+                notifications are company-scoped but OTPs are user-scoped; the
+                split is a teams concern.
+            </li>
+            <li>
+                <strong>Scope:</strong> Add <code>company</code> parameter to
+                <code>send_email</code>; resolve <code>Company.site_url</code> /
+                <code>Company.app_name</code> from it. Notifications pass
+                <code>company=employee.company</code>. OTPs pass nothing
+                (settings defaults). When teams land, OTP gets per-user-company
+                resolution.
+            </li>
+            <li>
+                <strong>Priority:</strong> Low until teams land; not blocking
+                prod.
+            </li>
+            <li><strong>Target:</strong> teams branch.</li>
+        </ul>
+
+        <h3>Action buttons must gate on the same perm as their endpoint</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> CodeRabbit #7 (deactivation
+                endpoints/buttons perm mismatch) and the follow-up reactivate +
+                send welcome button gates, both fixed on that branch. Entry
+                documents the class of bug worth keeping an eye on.
+            </li>
+            <li>
+                <strong>Pattern:</strong> A page renders an action button (form
+                submit or <code>onclick</code> handler) without gating on the
+                same perm its endpoint requires. Result: a Management user with
+                the page’s read perm but not the action’s write perm sees the
+                button, clicks it, and gets a 403. Cosmetic hole (server is
+                correct), but easy to introduce on new buttons.
+            </li>
+            <li>
+                <strong>Coverage as of that branch:</strong> every action button
+                on <code>settings.html</code>, <code>_identity_form.html</code>,
+                and <code>employee_defaults.html</code> gates on
+                <code>is_company_admin and perms.schedule.X</code>, matched to
+                its endpoint’s <code>@permission_required("schedule.X")</code>.
+                Rule going forward:
+                <strong
+                    >the button’s gate equals the endpoint’s perm, nothing more,
+                    nothing less</strong
+                >.
+            </li>
+            <li>
+                <strong>Semantics recap:</strong>
+                <ul>
+                    <li>Destructive → <code>delete_&lt;model&gt;</code></li>
+                    <li>
+                        Restorative or modifying →
+                        <code>change_&lt;model&gt;</code>
+                    </li>
+                    <li>Additive → <code>add_&lt;model&gt;</code></li>
+                </ul>
+            </li>
+            <li>
+                <strong>Possible direction:</strong> Add a lightweight template
+                test per page that asserts “for a Management user with read
+                perms only, no write action buttons appear.” Broader than the
+                current per-endpoint tests, catches new buttons automatically.
+            </li>
+            <li>
+                <strong>Priority:</strong> Low. Not a security issue. Hygiene
+                for the next set of pages.
+            </li>
+            <li><strong>Target:</strong> whenever.</li>
+        </ul>
+
+        <h3>Cycle-length change reinterprets stored offsets</h3>
+        <ul>
+            <li><strong>Origin:</strong> FIXED-003 known limitation.</li>
+            <li>
+                <strong>Problem:</strong> Changing <code>cycle_weeks</code> on
+                an existing pattern reinterprets that pattern’s stored shifts.
+                Prefill and save are correct under the new cycle semantics, but
+                “correct” means data at the old cycle’s offsets now represents
+                different calendar weeks. Shrinking a 4-week pattern to 2
+                silently deletes weeks C and D. Growing 1 → 4 leaves weeks B–D
+                empty (the “blank extra weeks” default from FIXED-012).
+            </li>
+            <li>
+                <strong>Not currently surfaced.</strong> No UI warns the manager
+                that the semantic shift will reinterpret old data.
+            </li>
+            <li>
+                <strong>Possible directions:</strong>
+                <ul>
+                    <li>
+                        Warn before applying a cycle-length change on a saved
+                        pattern, naming the specific weeks that will be
+                        reinterpreted.
+                    </li>
+                    <li>
+                        Offer a “preserve old data” mapping when the new cycle
+                        can accommodate the old offsets (e.g. 2 → 4 keeps A and
+                        B, leaves C and D blank, which is already the current
+                        behavior; 4 → 2 loses C and D, so it could prompt).
+                    </li>
+                    <li>Leave as-is and accept the semantics.</li>
+                </ul>
+            </li>
+            <li>
+                <strong>Priority:</strong> Low unless it bites a real user. The
+                current behavior is documented; the friction is silent data loss
+                on a destructive operation, which is exactly the class of thing
+                worth surfacing eventually.
+            </li>
+        </ul>
+
+        <h3>Target-span live hint on the cycle picker</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> FIXED-012 / FIXED-020 target-span work.
+            </li>
+            <li>
+                <strong>Problem:</strong> When the target pattern’s span (weeks
+                until the next pattern, or to the covering pattern’s
+                <code>effective_to</code>) is smaller than the requested
+                <code>cycle_weeks</code>, the server rejects on Save with
+                “Reduce Pattern length to N or fewer.” The error is correct and
+                actionable, but it arrives only after the click. The manager
+                fills the grid first, then learns it doesn’t fit.
+            </li>
+            <li>
+                <strong>Possible direction:</strong> Inline hint next to the
+                cycle picker. When a specific week is chosen, compute the span
+                and gray out cycle lengths greater than the span. Show “This
+                pattern has N weeks until the next pattern” as a small caption.
+                Client-side only; server-side validation stays as the authority.
+            </li>
+            <li>
+                <strong>Priority:</strong> Low. Current error is acceptable;
+                this is polish.
+            </li>
+        </ul>
+
+        <h3><code>reset_local_db.py</code> PGPASSFILE</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> FIXED-015 follow-up (which noted the
+                scope limit) / FIXED-021 pattern.
+            </li>
+            <li>
+                <strong>Problem:</strong> <code>restore_local_db.py</code> now
+                uses a temp <code>PGPASSFILE</code> (0600, cleaned in
+                <code>finally</code>) rather than the
+                <code>PGPASSWORD</code> env var. <code>reset_local_db.py</code>,
+                which <code>restore_local_db.py</code> invokes for the
+                destructive drop-and-create step, may still use
+                <code>PGPASSWORD</code> if it drops/creates via psql over TCP.
+                Same threat model, same fix.
+            </li>
+            <li>
+                <strong>Possible direction:</strong> Extract the
+                passfile-building into a small helper both scripts use. Or copy
+                the block if extraction is overkill for two call sites.
+            </li>
+            <li>
+                <strong>Priority:</strong> Low. Dev-only script; password also
+                in <code>.env</code> on the same disk, so real delta is small.
+                Do it when the file next needs work.
+            </li>
+        </ul>
+
+        <h3>Notify / retroactive-confirmed survive cycle-length swap</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> BUG-003/007 scope-limited note
+                (FIXED-010).
+            </li>
+            <li>
+                <strong>Problem:</strong> When the cycle-length picker triggers
+                the HTMX swap, the client-side
+                <code>valueCache</code> (FIXED-010) preserves typed time inputs
+                across the swap, but not the “Notify employee” checkbox or the
+                <code>retroactive_confirmed</code> hidden input. A user who
+                ticks Notify, then changes cycle length, silently loses the
+                check. Same for a retroactive save: confirming, then changing
+                cycle, drops the confirmation (the user has to re-confirm, which
+                is correct UX-wise for a destructive action, but the check isn’t
+                what was doing it; the cache just doesn’t include it).
+            </li>
+            <li>
+                <strong>Possible direction:</strong> Extend
+                <code>valueCache</code> to snapshot and restore checkbox /
+                hidden-input state too. Or, for
+                <code>retroactive_confirmed</code>, deliberately do NOT restore
+                it (the user re-confirming after a cycle change is arguably the
+                right safety behavior, since the semantics shifted).
+            </li>
+            <li>
+                <strong>Priority:</strong> Low, cosmetic for Notify, arguably
+                correct for retroactive-confirmed. Revisit if friction surfaces.
+            </li>
+        </ul>
+
+        <h3>HTMX 403 silent failure on unauthorized writes</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> HTMX session-expiry fix
+                (<code>HTMXLoginRedirectMiddleware</code>, Session 10). Related
+                but distinct: session expiry (302) is handled by the middleware;
+                the unauthorized-write case (403) still fails silently.
+            </li>
+            <li>
+                <strong>Problem:</strong> When a logged-in user lacks a perm and
+                clicks Save on an HTMX form,
+                <code>@permission_required(raise_exception=True)</code> returns
+                403. HTMX by default does not swap 4xx responses, so the user
+                sees <em>nothing happen</em>: no error, no redirect, no
+                feedback. Compare with the session-expiry case, which now shows
+                the login page via <code>HX-Redirect</code>.
+            </li>
+            <li>
+                <strong>Decision:</strong> land the fix as part of the global
+                toast introduction. Not a standalone patch; adding a one-off
+                error surface now would be reworked when the toast system lands.
+                The toast branch is the right home; this entry documents the
+                exact behavior to cover.
+            </li>
+            <li>
+                <strong>Direction for the toast branch:</strong> catch 403 for
+                HTMX requests, either in
+                <code>HTMXLoginRedirectMiddleware</code> (extend to return 204 +
+                <code>HX-Trigger: show-toast</code> with a message) or via a
+                general <code>htmx:responseError</code> handler in
+                <code>base.html</code> that reads <code>X-Toast-Message</code> /
+                falls back to a generic error. Server-side is more explicit;
+                client-side is more general. Decide when the toast API is
+                defined.
+            </li>
+            <li>
+                <strong>Priority:</strong> Low. The 403 is doing its job (user
+                genuinely shouldn’t write), but silent failure is bad UX for the
+                misconfiguration case.
+            </li>
+            <li>
+                <strong>Target:</strong> global-toast branch. Not SEC-006 / not
+                standalone.
+            </li>
+        </ul>
+
+        <h2>Deferred from Teams API review</h2>
+        <p class="muted">
+            Each item below shipped the simpler option (a) on the Teams API
+            branch. The better-but-bigger option (b) is parked here.
+        </p>
+
+        <h3>Role-based API authz instead of granted perms (review issue 1)</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> Teams API review, issue 1
+                (promote/demote UI vs. 403 mismatch).
+            </li>
+            <li>
+                <strong>Shipped now (a):</strong> on promote to company admin,
+                grant all <code>schedule.*</code> perms to the User (matches the
+                <code>make_management_user</code> factory); on
+                <code>revoke-admin</code>, remove them. Team admin
+                (<code>grant_admin</code>) gets the
+                <code>*_employeeteam</code> perms (<code>add_</code>,
+                <code>change_</code>, etc.) the Teams API needs, removed on
+                revoke.
+            </li>
+            <li>
+                <strong>Tradeoff accepted:</strong> Django perms are global, not
+                company-scoped, so a user promoted at Company A also holds
+                <code>schedule.*</code> at Company B. No cross-tenant leak in
+                practice, because <code>HasPerm</code> still requires company
+                admin on <code>request.company</code>, but
+                <code>get_all_permissions()</code> shows them. The
+                <code>permissions</code> array in <code>/me/</code> changes on
+                promotion.
+            </li>
+            <li>
+                <strong>Deferred (b):</strong> change API authz so the admin
+                role alone gates admin endpoints, i.e. rewrite
+                <code>HasPerm</code> to be role-based everywhere. Drops the
+                global-perm side effect and the two-layer model.
+            </li>
+            <li>
+                <strong>Plan:</strong> switch to (b) in the future. When that
+                happens, remove the grant/revoke-on-promote code and add a data
+                migration to strip stale perms.
+            </li>
+            <li>
+                <strong>Priority:</strong> Low–Medium. Revisit when the
+                global-perm side effect causes confusion or when multi-company
+                users become common.
+            </li>
+        </ul>
+
+        <h3>Team archive instead of block-delete (review issue 3)</h3>
+        <ul>
+            <li>
+                <strong>Origin:</strong> Teams API review, issue 3 (history
+                preservation).
+            </li>
+            <li>
+                <strong>Shipped now (a):</strong>
+                <code>unassign_member</code> and <code>revoke_admin</code> close
+                the row (<code>valid_to = today</code>) instead of
+                <code>DELETE</code>. <code>delete_team</code> is blocked if
+                <em>any</em> <code>EmployeeTeam</code> or
+                <code>TeamMembership</code> rows exist, closed ones included,
+                since <code>on_delete=CASCADE</code> would erase them. A used
+                team becomes undeletable (rename only).
+            </li>
+            <li>
+                <strong>Deferred (b):</strong> add
+                <code>Team.is_archived</code>; delete = archive. Team disappears
+                from lists, history preserved. Needs a migration and filter
+                updates on every team query.
+            </li>
+            <li>
+                <strong>Plan:</strong> most likely migrate to (b) in the future,
+                especially if admins complain about undeletable teams.
+            </li>
+            <li><strong>Priority:</strong> Low until admins hit it.</li>
+        </ul>
+
+        <h3>Honor future <code>valid_from</code> on assign (review issue 4)</h3>
+        <ul>
+            <li><strong>Origin:</strong> Teams API review, issue 4.</li>
+            <li>
+                <strong>Shipped now (a):</strong> reject
+                <code>valid_from &gt; today</code> with a
+                <code>FieldError</code>: “future start dates not yet supported.”
+            </li>
+            <li>
+                <strong>Deferred (b):</strong> honor <code>valid_from</code> in
+                every team-aware selector (<code>valid_from__lte=today</code>
+                alongside <code>valid_to__isnull=True</code>). Correct, but
+                touches 6+ selectors and their tests.
+            </li>
+            <li>
+                <strong>Rejected (c):</strong> allow future dates and close the
+                old default via a scheduled job. Too complex.
+            </li>
+            <li>
+                <strong>Plan:</strong> follow up with (b) once scheduling
+                assignments ahead of time is a real need.
+            </li>
+            <li><strong>Priority:</strong> Low.</li>
+        </ul>
+
+        <h3>Duplicated logic between Django views and API (review issue 13)</h3>
+        <ul>
+            <li><strong>Origin:</strong> Teams API review, issue 13.</li>
+            <li>
+                <strong>Decision:</strong> ignore the duplication for now. Some
+                of it will disappear on its own when the Django views leave (see
+                Home dual-serve), so deduplicating now is wasted effort.
+            </li>
+            <li>
+                <strong>Revisit:</strong> only if a duplicated path drifts and
+                causes a bug before the views are removed.
+            </li>
+            <li><strong>Priority:</strong> Low.</li>
+        </ul>
+
+        <h2>Waiting on a specific branch</h2>
+        <ul>
+            <li>
+                <strong>SEC-007 automated test</strong>: password field not
+                echoed on signup error. Manual verification and code analysis
+                were done during SEC-006; the test itself was deferred pending
+                the <code>accounts/tests/</code> package layout, which has since
+                landed. Ready to pick up whenever, with no other branch
+                dependency. Assertion to write: submit an invalid
+                <code>SignUpForm</code>, assert <code>'value="'</code> never
+                appears inside the <code>password1</code>/<code>password2</code>
+                input HTML. Fits naturally in
+                <code>accounts/tests/test_forms.py</code> alongside
+                <code>SignUpFormTests</code>.
+            </li>
+        </ul>
+
+        <h2>Closed</h2>
+        <p class="muted">
+            <em
+                >Items move here after a branch ships their fix, one line each
+                with the shipping commit. Pruned during branch cleanup. The
+                point is a short historical record, not a permanent log. Git log
+                is the archive.</em
+            >
+        </p>
+    </body>
+</html>
